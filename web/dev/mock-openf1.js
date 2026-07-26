@@ -270,7 +270,9 @@ server.on("upgrade", (req, socket) => {
   );
 
   let buf = Buffer.alloc(0), pubTimer = null, t = 0;
-  const cars = GRID.map(([n, , , , , base], i) => ({ n, base, dist: -i * 0.004, lap: 0, lastCross: 0 }));
+  // lastPos seeded to the running order: like joining a race already in progress,
+  // the subscriber sees no position messages until someone actually changes place
+  const cars = GRID.map(([n, , , , , base], i) => ({ n, base, dist: -i * 0.004, lap: 0, lastCross: 0, lastPos: i + 1 }));
   const sendMqtt = bytes => socket.write(wsFrame(Buffer.from(bytes)));
   const publish = (topic, obj) => {
     const tb = Buffer.from(topic), pb = Buffer.from(JSON.stringify(obj));
@@ -292,7 +294,12 @@ server.on("upgrade", (req, socket) => {
       }
       const order = [...cars].sort((a, b) => b.dist - a.dist);
       order.forEach((c, i) => {
-        publish(`v1/position/${c.n}`, { driver_number: c.n, position: i + 1, date: new Date().toISOString(), session_key: LIVE.key });
+        // Real MQTT only publishes position when it *changes* — so a client that
+        // connects mid-race may never see one. Intervals stream continuously.
+        if (c.lastPos !== i + 1) {
+          c.lastPos = i + 1;
+          publish(`v1/position/${c.n}`, { driver_number: c.n, position: i + 1, date: new Date().toISOString(), session_key: LIVE.key });
+        }
         publish(`v1/intervals/${c.n}`, { driver_number: c.n, gap_to_leader: i ? +(((order[0].dist - c.dist) * c.base).toFixed(3)) : 0, interval: i ? +(((order[i - 1].dist - c.dist) * c.base).toFixed(3)) : 0, date: new Date().toISOString(), session_key: LIVE.key });
       });
     }, 500);

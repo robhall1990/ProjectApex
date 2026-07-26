@@ -689,9 +689,13 @@ function ingest(batch, opts = {}) {
   if (batch.position) for (const r of batch.position) {
     const prev = S.latestPos.get(r.driver_number);
     if (!S.firstPos.has(r.driver_number)) S.firstPos.set(r.driver_number, r.position);
-    if (!S.posDate.has(r.driver_number) || Date.parse(r.date) >= S.posDate.get(r.driver_number)) {
+    // push messages may omit/format `date` differently — an unreadable timestamp
+    // must not silently drop the update, so treat it as the newest we've seen
+    const t = Date.parse(r.date);
+    const ts = isFinite(t) ? t : Date.now();
+    if (!S.posDate.has(r.driver_number) || ts >= S.posDate.get(r.driver_number)) {
       S.latestPos.set(r.driver_number, r.position);
-      S.posDate.set(r.driver_number, Date.parse(r.date));
+      S.posDate.set(r.driver_number, ts);
       if (!silent && S.isRace && prev != null && r.position < prev && r.position <= 12 && S.maxLap > 1) {
         const who = tla(r.driver_number);
         addInsight({ icon: "⚔️", prio: 2, key: `ovt-${r.driver_number}-${r.position}`, cooldown: 45,
@@ -845,23 +849,45 @@ function segBestOf(n, qi, idx) {
   return best;
 }
 
+/* Sortable distance-behind-leader. Numeric gaps sort naturally; "+1 LAP" style
+   strings sort behind every on-lap car; unknown sorts last. */
+function gapRank(g) {
+  if (g == null || g === "") return Infinity;
+  if (typeof g === "number") return isFinite(g) ? g : Infinity;
+  const lapped = String(g).match(/([\d.]+)\s*LAP/i);
+  if (lapped) return 1e6 * parseFloat(lapped[1]);
+  const n = parseFloat(g);
+  return isFinite(n) ? n : Infinity;
+}
+
 function computeRows() {
   const rows = [];
   if (S.isRace) {
-    const entries = [...S.drivers.keys()].map(n => ({ n, pos: S.latestPos.get(n) ?? 99 }));
-    entries.sort((a, b) => a.pos - b.pos);
-    for (const { n, pos } of entries) {
+    const entries = [...S.drivers.keys()].map(n => ({
+      n, pos: S.latestPos.get(n) ?? null, g: gapRank(S.latestInterval.get(n)?.gap_to_leader),
+    }));
+    // Order by classified position when we actually have it. Over MQTT, position
+    // only publishes when it *changes*, so a mid-session connect may have none —
+    // fall back to gap-to-leader, which streams continuously.
+    const known = entries.filter(e => e.pos != null).length;
+    const usePos = known >= Math.max(2, Math.ceil(entries.length * 0.6));
+    if (usePos) entries.sort((a, b) => (a.pos ?? 999) - (b.pos ?? 999) || a.g - b.g);
+    else entries.sort((a, b) => a.g - b.g);
+
+    entries.forEach((e, i) => {
+      const n = e.n;
+      const rank = usePos && e.pos != null ? e.pos : i + 1;   // derived order when unclassified
       const iv = S.latestInterval.get(n);
       const last = lastLapOf(n);
       const first = S.firstPos.get(n);
       rows.push({
-        n, pos, gap: pos === 1 ? "LEADER" : (iv ? iv.gap_to_leader : null),
-        interval: pos === 1 ? "" : (iv ? iv.interval : null),
+        n, pos: rank, gap: rank === 1 ? "LEADER" : (iv ? iv.gap_to_leader : null),
+        interval: rank === 1 ? "" : (iv ? iv.interval : null),
         last: last?.lap_duration ?? null, best: S.bestLap.get(n)?.duration ?? null,
         tyre: tyreInfo(n), pits: (S.pits.get(n) || []).length,
-        posDelta: (first != null && pos < 99) ? first - pos : null,
+        posDelta: (first != null && e.pos != null && rank < 99) ? first - rank : null,
       });
-    }
+    });
   } else {
     const qi = qualiInfo();
     const entries = [...S.drivers.keys()].map(n => ({
@@ -1060,7 +1086,9 @@ function renderLadder(rows) {
 const trace = { data: null, hoverLap: null };
 function traceSeries() {
   if (!S.isRace || S.maxLap < 3) return null;
-  const leaderN = [...S.latestPos.entries()].find(([, p]) => p === 1)?.[0];
+  // leader via the same ranking the board uses (position data may be absent on push)
+  const leaderN = [...S.latestPos.entries()].find(([, p]) => p === 1)?.[0]
+    ?? computeRows().find(r => r.pos === 1)?.n;
   if (leaderN == null) return null;
   const lm = S.laps.get(leaderN);
   if (!lm) return null;
