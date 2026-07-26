@@ -182,7 +182,12 @@ try {
   await page.goto(`${BASE}/index.html?api=${BASE}/v1&session=77004`);
   await page.waitForTimeout(2000);
   check("live: mode chip = LIVE", (await page.textContent("#chipMode")).trim() === "LIVE");
-  check("live: board empty before drivers publish", await page.locator("#board tbody tr").count() === 0);
+  // the field is derived from timing rows, so the board works even while OpenF1
+  // is still withholding driver metadata (the mock holds it back for ~5s)
+  const earlyRows = await page.locator("#board tbody tr").count();
+  check("live: board fills before driver metadata arrives", earlyRows === 6, `${earlyRows} rows`);
+  const earlyName = earlyRows ? await page.locator("#board tbody tr").first().innerText() : "";
+  check("live: driver identity resolved from known grid", /[A-Z]{3}/.test(earlyName), earlyName.replace(/\s+/g, " "));
   check("live: freshness chip visible", await page.isVisible("#chipSync"));
   await page.waitForTimeout(10000);
   const liveCount = await page.locator("#board tbody tr").count();

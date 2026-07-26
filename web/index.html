@@ -644,9 +644,37 @@ function createMqttClient({ url, username, password, clientId, onConnect, onMess
 /* ============================== ingest ============================== */
 function num(v) { return (typeof v === "number" && isFinite(v)) ? v : null; }
 
+/* Known grid, keyed by car number — a fallback for identity (TLA, team, colour)
+   when no /drivers metadata is available. MQTT streams only what *changes*, and
+   driver entries don't, so during a live push session they may never arrive. */
+let KNOWN_DRIVERS = null;
+function knownDriver(n) {
+  if (!KNOWN_DRIVERS) {
+    KNOWN_DRIVERS = new Map();
+    for (const [num, tla_, name, team, colour] of DEMO_GRID)
+      KNOWN_DRIVERS.set(num, { driver_number: num, name_acronym: tla_, full_name: name, team_name: team, team_colour: colour });
+  }
+  return KNOWN_DRIVERS.get(n) || null;
+}
+
+/* The field is whatever the data says it is: any row with a driver_number means
+   that car is running. Identity is filled from /drivers when we have it, else
+   from the known grid, else a bare number — the board renders either way. */
+function ensureDriver(n) {
+  if (n == null || S.drivers.has(n)) return;
+  S.drivers.set(n, knownDriver(n) || { driver_number: n, name_acronym: "#" + n });
+}
+
 function ingest(batch, opts = {}) {
   const silent = !!opts.silent;   // replay backfill: skip insight generation
-  if (batch.drivers) for (const d of batch.drivers) S.drivers.set(d.driver_number, d);
+  if (batch.drivers) for (const d of batch.drivers) {
+    const prev = S.drivers.get(d.driver_number);
+    // real metadata wins, but never let a sparse row erase what we already have
+    S.drivers.set(d.driver_number, Object.assign({}, knownDriver(d.driver_number), prev, d));
+  }
+  // discover the field from every other row type too
+  for (const k of ["intervals", "position", "laps", "stints", "pit", "team_radio"])
+    if (batch[k]) for (const r of batch[k]) ensureDriver(r.driver_number);
 
   if (batch.intervals) for (const r of batch.intervals) {
     S.latestInterval.set(r.driver_number, r);
@@ -2355,15 +2383,27 @@ $("#btnOF1Test").addEventListener("click", async () => {
     if (!mqttUrl) return "no broker URL set — paste one in the Real-time push field to test";
     return await new Promise(resolve => {
       let done = false;
+      const counts = new Map();
+      let sample = null;
       const finish = m => { if (!done) { done = true; try { c.close(); } catch {} resolve(m); } };
+      const report = () => {
+        if (!counts.size) return finish("✗ connected but no data within 10s (check the URL/topics)");
+        const list = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t}×${n}`).join(", ");
+        finish(`✓ receiving ${[...counts.values()].reduce((a, b) => a + b, 0)} msgs\ntopics: ${list}\nsample: ${sample}`);
+      };
       const c = createMqttClient({
         url: mqttUrl, username: of1.user || "apex", password: tok,
         onConnect: () => c.subscribe(MQTT_TOPICS),
-        onMessage: (topic) => finish(`✓ connected & receiving — first topic: ${topic}`),
+        onMessage: (topic, payload) => {
+          counts.set(topic, (counts.get(topic) || 0) + 1);
+          if (!sample) sample = payload.slice(0, 220);
+        },
         onError: e => finish("✗ " + e.message),
         onClose: () => finish("✗ connection closed before any data"),
       });
-      setTimeout(() => finish("✗ connected but no data within 8s (check the URL/topics)"), 8000);
+      // collect for a few seconds so we see the real topic mix, not just the first
+      setTimeout(report, 6000);
+      setTimeout(() => finish("✗ connected but no data within 10s (check the URL/topics)"), 10000);
     });
   });
 });
