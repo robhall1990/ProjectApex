@@ -211,6 +211,12 @@ try {
   check("mqtt: gaps arrive via push", /\+\d/.test(mqttP2), mqttP2.replace(/\s+/g, " "));
   check("mqtt: freshness chip shows live push", ((await page.textContent("#chipSync")) || "").includes("push"));
   check("mqtt: no REST poll fallback used", await page.evaluate(() => S.pollTimer === null));
+  // the broker never publishes position (mid-race join), so order must come from gaps
+  const order = (await page.locator("#board tbody tr").allInnerTexts()).map(t => (t.match(/[A-Z]{3}/) || [""])[0]);
+  check("mqtt: field ordered correctly without position data",
+    order.join(",") === "VER,NOR,LEC,HAM,RUS,ALO", order.join(","));
+  const posCol = (await page.locator("#board tbody tr").allInnerTexts()).map(t => t.trim().split(/\s+/)[0]);
+  check("mqtt: positions numbered 1..6", posCol.join(",") === "1,2,3,4,5,6", posCol.join(","));
   await page.screenshot({ path: `${SHOT}/mqtt.png`, fullPage: true });
 
   /* push-only start: no session key, learn the session from v1/sessions and stream */
