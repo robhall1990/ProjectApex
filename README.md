@@ -17,11 +17,18 @@ race-intelligence feed, click-to-follow driver highlighting, replay of any sessi
 back to 2023, PWA install on Android, and optional Claude-powered strategy insights. One HTML file — open it on Windows, Android, anything with a browser.
 See [`web/README.md`](web/README.md).
 
-The Android app below is the longer-term native client; the web MVP is how you watch
-this weekend's session.
+## The Android app (reference, not maintained)
 
-Project Apex is a native Android client for live F1 timing, circuit visualisation,
-and race analysis. This repository currently contains the production foundation,
+The web app is the product — it already installs on Android as a PWA. The native
+Android code below is kept for reference: it isn't built in CI and isn't being
+developed. A further Android line (live OpenF1 data, a shared `:core` module, a
+desktop dev target, and a roadmap to a commercial product) is archived in
+[`docs/archive/android-openf1-line/`](docs/archive/android-openf1-line/).
+
+The rest of this README describes that Android code as it stands on `master`.
+
+Project Apex began as a native Android client for live F1 timing, circuit visualisation,
+and race analysis. The Android code contains the production foundation,
 the bottom-nav app shell, a pure-Kotlin race domain model (`RaceEngine`), a
 development-only race simulator, the signature "unwrapped track" race-distance
 ribbon and leaderboard, a replay timeline (`RaceTimeline`) that records race

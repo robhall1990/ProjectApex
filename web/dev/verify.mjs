@@ -62,8 +62,14 @@ try {
     `data: {"type":"message_stop"}`,
     "",
   ].join("\n\n");
-  await page.route("**/api.anthropic.com/**", route =>
-    route.fulfill({ status: 200, contentType: "text/event-stream", body: sse }));
+  const claudeCalls = [];   // every request the app sends to the (stubbed) Anthropic API
+  await page.route("**/api.anthropic.com/**", route => {
+    const req = route.request();
+    let body = {};
+    try { body = JSON.parse(req.postData() || "{}"); } catch {}
+    claudeCalls.push({ headers: req.headers(), body });
+    return route.fulfill({ status: 200, contentType: "text/event-stream", body: sse });
+  });
 
   /* ---- 1. replay path against the mock OpenF1 API ---- */
   await page.goto(`${BASE}/index.html?api=${BASE}/v1`);
@@ -147,22 +153,74 @@ try {
   check("ai: card appears after Ask Claude", aiCards === 1);
   const aiBody = aiCards ? await page.locator("#aiFeed .ai-card .body").first().innerHTML() : "";
   check("ai: streamed markdown rendered", aiBody.includes("<b>Undercut watch</b>") && aiBody.includes("pit-loss window"), aiBody.slice(0, 80));
+  // thinking models: low effort, and a token cap with room to think before answering
+  const ask = claudeCalls[0]?.body || {};
+  check("ai: request uses low effort", ask.output_config?.effort === "low", JSON.stringify(ask.output_config));
+  check("ai: token cap leaves room for thinking", ask.max_tokens >= 8000, String(ask.max_tokens));
+  check("ai: no fallbacks for a model without them", !("fallbacks" in ask) && !claudeCalls[0]?.headers["anthropic-beta"]);
 
+  // Opus 5.5 gets server-side refusal fallbacks (beta header + fallbacks: "default")
+  await page.evaluate(() => localStorage.setItem("apex.model", "claude-opus-5-5"));
   await page.evaluate(() => addInsight({ icon: "⚔️", prio: 2, title: "Battle for P1", desc: "Verification battle event." }));
   await page.locator("#feed .explain").first().click();
   await page.waitForTimeout(1200);
   const explainHdr = await page.locator("#aiFeed .ai-card .hdr b").first().textContent();
   check("ai: explain-this card streams in", explainHdr.includes("Claude explains"), explainHdr);
+  const ex = claudeCalls[1] || { headers: {}, body: {} };
+  check("ai: Opus 5.5 requests server-side fallbacks",
+    ex.body.model === "claude-opus-5-5" && ex.body.fallbacks === "default" &&
+    ex.headers["anthropic-beta"] === "server-side-fallback-2026-07-01", `${ex.body.model} ${ex.body.fallbacks} ${ex.headers["anthropic-beta"]}`);
+  check("ai: explain-this not starved of tokens", ex.body.max_tokens >= 8000, String(ex.body.max_tokens));
 
+  // Haiku 5.5 has no server-side fallback, so none is requested
+  await page.evaluate(() => localStorage.setItem("apex.model", "claude-haiku-5-5"));
   await page.evaluate(() => { S.chequered = true; raceReport(); });
   await page.waitForTimeout(1200);
   const reportHdr = await page.locator("#aiFeed .ai-card .hdr b").first().textContent();
   check("ai: race report card streams in", reportHdr.includes("Race report"), reportHdr);
+  const rep = claudeCalls[2] || { headers: {}, body: {} };
+  check("ai: Haiku 5.5 sends no fallbacks", rep.body.model === "claude-haiku-5-5" && !("fallbacks" in rep.body) && !rep.headers["anthropic-beta"]);
   await page.evaluate(() => { S.chequered = false; });
+
+  /* ---- 1a2. correct for the 2026+ rules and grid ---- */
+  const rules = await page.evaluate(() => ({
+    q22: [qualiCut(22, 0), qualiCut(22, 1), qualiCut(22, 2)],
+    q20: qualiCut(20, 0),
+    sprintQuali: isRaceSession({ session_type: "Qualifying", session_name: "Sprint Qualifying" }),
+    sprint: isRaceSession({ session_type: "Race", session_name: "Sprint" }),
+    shootoutByName: isRaceSession({ session_name: "Sprint Shootout" }),
+    raceByName: isRaceSession({ session_name: "Race" }),
+  }));
+  check("rules: 22-car qualifying cuts at P16 then P10", rules.q22.join(",") === "16,10,", rules.q22.join(","));
+  check("rules: 20-car qualifying still cuts at P15", rules.q20 === 15, String(rules.q20));
+  check("rules: Sprint Qualifying is not a race", rules.sprintQuali === false && rules.shootoutByName === false);
+  check("rules: Sprint and Race are races", rules.sprint === true && rules.raceByName === true);
+  check("rules: no DRS wording left in the app", !(await page.content()).includes("DRS range"));
+
+  const grid = await page.evaluate(() => {
+    const cache = readGridCache();
+    // an older session's driver list must not overwrite a newer grid
+    rememberGrid([{ driver_number: 99, name_acronym: "OLD" }, { driver_number: 98, name_acronym: "OLE" }], { date_start: "2023-03-05T15:00:00Z" });
+    const afterOld = readGridCache();
+    // with no cache at all, identity falls back to the built-in 2026 grid
+    localStorage.removeItem("apex.gridCache"); KNOWN_DRIVERS = null;
+    const fallback = [1, 3, 41, 77].map(n => knownDriver(n)?.name_acronym);
+    localStorage.setItem("apex.gridCache", JSON.stringify(cache)); KNOWN_DRIVERS = null;
+    return { n: cache?.drivers?.length, three: cache?.drivers?.find(d => d.driver_number === 3)?.name_acronym,
+             keptNewer: !afterOld.drivers.some(d => d.driver_number === 99), fallback };
+  });
+  check("grid: driver list cached from OpenF1", grid.n === 6 && grid.three === "VER", `${grid.n} drivers, #3=${grid.three}`);
+  check("grid: older session never overwrites newer grid", grid.keptNewer);
+  check("grid: built-in fallback is the 2026 grid", grid.fallback.join(",") === "NOR,VER,LIN,BOT", grid.fallback.join(","));
+
+  // a saved pre-2026 model ID is upgraded to its successor on the next load
+  await page.evaluate(() => localStorage.setItem("apex.model", "claude-opus-4-8"));
 
   /* ---- 1b. qualifying: segment inference, drop zone, cutoff gaps ---- */
   await page.goto(`${BASE}/index.html?api=${BASE}/v1&session=77003`);
   await page.waitForTimeout(2500);
+  check("config: saved Opus 4.8 upgraded to Opus 5.5",
+    await page.evaluate(() => localStorage.getItem("apex.model")) === "claude-opus-5-5");
   check("quali: Q3 chip at end of replay", (await page.textContent("#chipLap")).trim().startsWith("Q3"));
   check("quali: no drop zone in Q3", await page.locator("#board tbody tr.drop").count() === 0);
   await page.locator("#scrub").evaluate(el => { el.value = 550; el.dispatchEvent(new Event("input")); });
@@ -229,7 +287,7 @@ try {
   await page.click("#btnDemo");
   await page.waitForTimeout(20000);
   check("demo: mode chip = DEMO", (await page.textContent("#chipMode")).trim() === "DEMO");
-  check("demo: 20 drivers on the board", await page.locator("#board tbody tr").count() === 20);
+  check("demo: full 22-car grid on the board", await page.locator("#board tbody tr").count() === 22);
   const demoRadio = await page.locator("#radioList .radio-row").count();
   check("demo: scripted radio appears", demoRadio > 0, `${demoRadio} rows`);
   if (demoRadio) {
