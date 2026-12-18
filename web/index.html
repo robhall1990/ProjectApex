@@ -3,40 +3,57 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0b0e14">
+<meta name="theme-color" content="#0d1016">
 <title>Project Apex — F1 Gaps &amp; Insights</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.json">
 <style>
+  @font-face { font-family: "Barlow Condensed"; font-weight: 500; font-display: swap; src: url(fonts/barlow-condensed-500.woff2) format("woff2"); }
+  @font-face { font-family: "Barlow Condensed"; font-weight: 600; font-display: swap; src: url(fonts/barlow-condensed-600.woff2) format("woff2"); }
+  @font-face { font-family: "Barlow Condensed"; font-weight: 700; font-display: swap; src: url(fonts/barlow-condensed-700.woff2) format("woff2"); }
   :root {
-    --bg: #0b0e14;
-    --surface: #12161f;
-    --surface2: #1a2029;
+    --bg: #0a0c10;
+    --surface: #12151c;
+    --surface2: #1a1f29;
+    --raised: #262c38;
     --line: rgba(255,255,255,0.08);
-    --ink: #e8ecf3;
-    --ink2: #9aa4b2;
-    --muted: #66707e;
-    --accent: #e10600;
-    --good: #35d07f;
-    --warn: #f5b942;
-    --bad: #ff5c5c;
-    --purple: #b57bff;
+    --ink: #eef1f6;
+    --ink2: #a9b1bf;
+    --muted: #8a93a3;
+    --accent: #ffb547;              /* amber: live, focus, Overtake Mode range */
+    --on-accent: #0a0c10;
+    --good: #4ade80;
+    --warn: #ffb547;
+    --bad: #ff7a7a;
+    --purple: #c9a2ff;
+    --teal: #5eead4;
+    --cond: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
     --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+    --tabbar: 64px;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; }
   a { color: inherit; }
   button, select, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .off { display: none !important; }
+  .ico { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
+  /* ---------- header: brand, session, status ---------- */
   header {
     position: sticky; top: 0; z-index: 20;
-    background: rgba(11,14,20,0.92); backdrop-filter: blur(8px);
-    border-bottom: 1px solid var(--line);
-    padding: 10px 16px;
-    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    background: #0d1016; border-bottom: 1px solid var(--line);
+    padding: 8px 16px 0;
+    display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 8px;
   }
-  .brand { font-weight: 800; letter-spacing: 0.06em; font-size: 15px; white-space: nowrap; }
+  .brand { font-family: var(--cond); font-weight: 700; letter-spacing: 0.1em; font-size: 22px; line-height: 1; white-space: nowrap; }
   .brand em { color: var(--accent); font-style: normal; }
+  .sess-btn {
+    display: none; align-items: center; gap: 6px; min-width: 0; max-width: 46vw; height: 34px; padding: 0 10px;
+    border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: var(--surface); cursor: pointer; font-weight: 500; font-size: 13px;
+  }
+  .sess-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sess-btn .ico { width: 14px; height: 14px; }
   .picker { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   select {
     background: var(--surface2); border: 1px solid var(--line); border-radius: 8px;
@@ -47,85 +64,123 @@
     padding: 5px 12px; cursor: pointer; white-space: nowrap;
   }
   .btn:hover { border-color: rgba(255,255,255,0.25); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
   .btn:disabled { opacity: 0.45; cursor: default; }
+  .btn.icon { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; }
   .chips { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-left: auto; }
   .chip {
-    border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px;
+    border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px;
     font-size: 12px; color: var(--ink2); white-space: nowrap; background: var(--surface);
   }
-  .chip.live { color: #fff; background: var(--accent); border-color: var(--accent); font-weight: 700; }
-  .chip.demo { color: #0b0e14; background: var(--warn); border-color: var(--warn); font-weight: 700; }
-  .chip.replay { color: #fff; background: #3452c6; border-color: #3452c6; font-weight: 700; }
-  .chip.sync-ok { color: #35c46f; border-color: rgba(53,196,111,0.5); }
-  .chip.sync-stale { color: #0b0e14; background: var(--warn); border-color: var(--warn); font-weight: 700; }
-  .chip.flag-YELLOW { color:#0b0e14; background: var(--warn); font-weight: 700; }
-  .chip.flag-RED { color:#fff; background: var(--bad); font-weight: 700; }
-  .chip.flag-SC, .chip.flag-VSC { color:#0b0e14; background: var(--warn); font-weight: 700; }
+  .chip.live, .chip.demo { color: var(--on-accent); background: var(--accent); border-color: var(--accent); font-weight: 700; letter-spacing: 0.06em; }
+  .chip.live::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--on-accent); margin-right: 6px; vertical-align: 1px; }
+  .chip.replay { color: #fff; background: #3452c6; border-color: #3452c6; font-weight: 700; letter-spacing: 0.06em; }
+  .chip.sync-ok { color: var(--good); border-color: rgba(74,222,128,0.4); }
+  .chip.sync-stale { color: var(--on-accent); background: var(--warn); border-color: var(--warn); font-weight: 700; }
+  .chip.flag-YELLOW, .chip.flag-SC, .chip.flag-VSC { color: #0a0c10; background: #ffd84d; border-color: #ffd84d; font-weight: 700; }
+  .chip.flag-RED { color: #fff; background: #d92d20; border-color: #d92d20; font-weight: 700; }
+  .chip .short { display: none; }
+  #chipLap { font-family: var(--cond); font-weight: 600; font-size: 16px; padding: 0 4px; border: 0; background: none; color: var(--ink); }
+
+  /* ---------- tabs: under the header on wide screens, a bottom bar on phones ---------- */
+  .tabs { flex-basis: 100%; display: flex; gap: 2px; margin: 0 -16px; padding: 0 12px; }
+  .tabs button {
+    display: flex; align-items: center; gap: 7px; padding: 9px 12px 10px; border: 0; background: none; cursor: pointer;
+    color: var(--muted); font-weight: 600; font-size: 13px; border-bottom: 2px solid transparent;
+  }
+  .tabs button:hover { color: var(--ink); }
+  .tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
 
   main { max-width: 1440px; margin: 0 auto; padding: 14px 16px 60px; }
   .banner {
     display: none; margin-bottom: 12px; padding: 9px 12px; border-radius: 10px;
-    border: 1px solid rgba(245,185,66,0.5); background: rgba(245,185,66,0.1); color: var(--ink);
+    border: 1px solid rgba(255,181,71,0.5); background: rgba(255,181,71,0.1); color: var(--ink);
     font-size: 13px;
   }
   .banner-act {
     margin-left: 8px; padding: 4px 10px; border-radius: 8px; cursor: pointer;
-    border: 1px solid var(--accent); background: var(--accent); color: #fff; font-weight: 700; font-size: 12px;
+    border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 12px;
   }
-  .grid { display: grid; grid-template-columns: minmax(360px, 480px) 1fr; gap: 14px; align-items: start; }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 0 14px; align-items: start; }
   .grid > * { min-width: 0; }
-  @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+  @media (min-width: 1100px) {
+    body[data-tab="timing"] .grid { grid-template-columns: minmax(460px, 600px) 1fr; }
+  }
 
   .card {
-    background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
     padding: 12px 14px; margin-bottom: 14px; overflow: hidden;
   }
   .card h2 {
-    font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--ink2);
-    margin-bottom: 10px; display: flex; align-items: center; gap: 8px;
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); font-weight: 700;
+    margin-bottom: 10px; display: flex; align-items: center; gap: 8px; min-height: 22px;
   }
-  .card h2 .right { margin-left: auto; display: flex; gap: 6px; align-items: center; text-transform: none; letter-spacing: 0; }
+  .card h2 .right { margin-left: auto; display: flex; gap: 6px; align-items: center; text-transform: none; letter-spacing: 0; font-weight: 500; }
+  .sub { font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); font-weight: 700; margin: 2px 0 6px; display: flex; justify-content: space-between; gap: 8px; }
 
-  /* Leaderboard */
+  /* segmented toggle (Interval / To leader) */
+  .seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--surface2); }
+  .seg button { height: 28px; padding: 0 11px; border: 0; border-radius: 7px; background: none; color: var(--muted); font-weight: 600; font-size: 12px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--raised); color: var(--ink); }
+
+  /* ---------- story right now ---------- */
+  .story { display: flex; gap: 12px; align-items: center; padding: 11px 14px; }
+  .story-ico { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: rgba(255,181,71,0.14); color: var(--accent); }
+  .story-ico .ico { width: 20px; height: 20px; }
+  .story.calm .story-ico { background: rgba(255,255,255,0.06); color: var(--ink2); }
+  .story.flag .story-ico { background: rgba(255,216,77,0.18); color: #ffd84d; }
+  .story-t { font-weight: 600; font-size: 14px; }
+  .story-d { color: var(--ink2); font-size: 13px; }
+
+  /* ---------- timing tower ---------- */
   .tbl-wrap { overflow-x: auto; }
   table.board { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   table.board th {
-    font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted);
-    text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--line); font-weight: 600;
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted);
+    text-align: right; padding: 4px 8px 6px; border-bottom: 1px solid var(--line); font-weight: 700;
   }
   table.board th:nth-child(1), table.board th:nth-child(2) { text-align: left; }
-  table.board td { padding: 5px 8px; border-bottom: 1px solid rgba(255,255,255,0.04); text-align: right; font-family: var(--mono); font-size: 13px; }
-  table.board td.drv { text-align: left; font-family: inherit; }
+  table.board td {
+    height: 38px; padding: 0 8px; border-bottom: 1px solid rgba(255,255,255,0.05); text-align: right;
+    font-family: var(--cond); font-weight: 600; font-size: 17px; white-space: nowrap;
+  }
+  table.board td.drv, table.board .l { text-align: left; }
   table.board tbody tr { cursor: pointer; }
   table.board tr:hover td { background: rgba(255,255,255,0.03); }
-  table.board tr.sel td { background: rgba(225,6,0,0.10); }
-  .delta { font-size: 10px; font-weight: 700; vertical-align: 1px; }
-  .pos { color: var(--ink2); width: 28px; text-align: right; }
-  .tla { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; }
-  .teambar { display: inline-block; width: 4px; height: 15px; border-radius: 2px; }
-  .tyre { display: inline-block; min-width: 34px; text-align: center; border-radius: 6px; padding: 1px 5px; font-weight: 700; font-size: 11.5px; border: 1px solid var(--line); }
-  .tyre-S { color: #ff5c5c; } .tyre-M { color: #f5d442; } .tyre-H { color: #e8ecf3; }
-  .tyre-I { color: #4fd06a; } .tyre-W { color: #58a6ff; } .tyre-U { color: var(--muted); }
-  td.best { color: var(--purple); font-weight: 700; }
+  table.board tr.sel td { background: rgba(255,181,71,0.09); }
+  .delta { font-family: system-ui, sans-serif; font-size: 10px; font-weight: 700; margin-left: 4px; vertical-align: 2px; }
+  .pos { color: var(--ink2); width: 30px; text-align: left !important; }
+  .tla { display: inline-flex; align-items: center; gap: 8px; font-family: var(--cond); font-weight: 700; font-size: 19px; letter-spacing: 0.04em; }
+  .teambar { display: inline-block; width: 4px; height: 22px; border-radius: 2px; flex: none; }
+  .tyrecell { display: inline-flex; align-items: center; gap: 6px; }
+  .tyre {
+    display: inline-grid; place-items: center; width: 21px; height: 21px; border-radius: 50%;
+    border: 2.5px solid var(--muted); color: var(--ink); font: 700 10px/1 system-ui, sans-serif;
+  }
+  .tyre-S { border-color: #ff5c5c; } .tyre-M { border-color: #f5d442; } .tyre-H { border-color: #eef1f6; }
+  .tyre-I { border-color: #4ade80; } .tyre-W { border-color: #58a6ff; } .tyre-U { border-color: var(--muted); color: var(--muted); }
+  .tyre-age { font-family: var(--cond); font-size: 15px; color: var(--ink2); min-width: 16px; text-align: left; }
+  td.best { color: var(--purple); }
   td.pb { color: var(--good); }
+  td.close { color: var(--accent); }
+  .lead { color: var(--muted); }
   .up { color: var(--good); } .down { color: var(--bad); }
 
   /* Gap ladder */
   #ladder { width: 100%; height: auto; display: block; }
   #ribbon { width: 100%; height: 112px; display: block; cursor: pointer; }
 
-  /* Insights */
+  /* ---------- Claude + insights ---------- */
   .feed { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow-y: auto; }
   .insight { display: flex; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface2); }
-  .insight .ico { font-size: 18px; line-height: 1.2; }
+  .insight .ico { font-size: 18px; line-height: 1.2; width: auto; height: auto; }
   .insight .t { font-weight: 700; font-size: 13px; }
   .insight .d { color: var(--ink2); font-size: 12.5px; }
   .insight .when { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; font-family: var(--mono); }
-  .insight.prio-3 { border-color: rgba(255,92,92,0.55); }
-  .insight.prio-2 { border-color: rgba(245,185,66,0.45); }
+  .insight.prio-3 { border-color: rgba(255,122,122,0.55); }
+  .insight.prio-2 { border-color: rgba(255,181,71,0.45); }
 
-  .ai-card { border: 1px solid rgba(181,123,255,0.4); background: rgba(181,123,255,0.06); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+  .ai-card { border: 1px solid rgba(201,162,255,0.4); background: rgba(201,162,255,0.06); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
   .ai-card .hdr { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; }
   .ai-card .hdr b { color: var(--purple); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
   .ai-card .hdr span { color: var(--muted); font-size: 11px; margin-left: auto; font-family: var(--mono); }
@@ -137,31 +192,62 @@
   .ai-card .thinking { color: var(--muted); }
   @keyframes blink { 50% { opacity: 0; } }
   .insight .when { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-  .insight .explain { border: none; background: none; color: var(--purple); cursor: pointer; font-size: 12px; padding: 0; opacity: 0.55; }
+  .insight .explain { border: none; background: none; color: var(--purple); cursor: pointer; font-size: 12px; padding: 0; opacity: 0.7; }
   .insight .explain:hover { opacity: 1; }
 
   /* Team radio */
   #radioList { display: flex; flex-direction: column; gap: 6px; }
   .radio-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface2); font-size: 12.5px; }
   .radio-row.dim { opacity: 0.35; }
-  .radio-row.playing { border-color: rgba(225,6,0,0.55); }
+  .radio-row.playing { border-color: rgba(255,181,71,0.6); }
   .radio-row .when { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; font-family: var(--mono); }
   .radio-row .radio-text { color: var(--ink2); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .radio-play { width: 26px; height: 26px; flex: none; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; font-size: 11px; line-height: 1; }
+  .radio-play { width: 30px; height: 30px; flex: none; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; font-size: 11px; line-height: 1; }
   .radio-play:hover { border-color: var(--accent); }
   .radio-more { color: var(--muted); font-size: 11px; text-align: center; padding-top: 2px; }
 
   /* Qualifying */
-  tr.drop { background: rgba(255,92,92,0.08); }
-  tr.drop td.pos { color: #ff5c5c; }
-  .cut-out { color: #ff5c5c; font-family: var(--mono); font-size: 12px; }
-  .cut-safe { color: #35c46f; font-family: var(--mono); font-size: 12px; }
+  tr.drop { background: rgba(255,122,122,0.08); }
+  tr.drop td.pos { color: var(--bad); }
+  .cut-out { color: var(--bad); }
+  .cut-safe { color: var(--good); }
 
-  /* Strategy */
-  .und-on { color: #35c46f; font-weight: 700; }
-  .und-near { color: var(--amber, #f5b942); }
-  .win-now { color: #35c46f; font-weight: 700; }
-  .win-over { color: #ff5c5c; font-weight: 700; }
+  /* ---------- strategy: pit wall + pit windows ---------- */
+  #strat td { font-size: 15px; }
+  .und-on { color: var(--good); font-weight: 700; }
+  .und-near { color: var(--accent); }
+  .win-now { color: var(--good); font-weight: 700; }
+  .win-over { color: var(--bad); font-weight: 700; }
+  .pw-cols { display: grid; grid-template-columns: 1fr; gap: 14px; }
+  @media (min-width: 1000px) { .pw-cols { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 22px; } }
+  .pw-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .kpi { padding: 10px; border-radius: 8px; background: var(--surface2); border: 1px solid var(--line); min-width: 0; }
+  .kpi .k { font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; }
+  .kpi .v { font-family: var(--cond); font-weight: 700; font-size: 26px; line-height: 1.15; margin-top: 2px; }
+  .kpi .s { font-size: 12px; color: var(--ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #pwChart { width: 100%; height: 112px; display: block; }
+  .pw-pit { margin-top: 12px; padding: 12px; border-radius: 10px; background: var(--surface2); border: 1px solid rgba(94,234,212,0.3); }
+  .pw-pit .sub { color: var(--teal); margin: 0 0 8px; justify-content: flex-start; align-items: center; }
+  .pw-move { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--ink2); }
+  .pw-pos { font-family: var(--cond); font-weight: 700; font-size: 17px; padding: 2px 8px; border-radius: 5px; background: var(--raised); color: var(--ink); }
+  .pw-pos.to { background: rgba(255,181,71,0.16); color: var(--accent); }
+  .pw-note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .stint-row { display: grid; grid-template-columns: 26px 44px 1fr 56px; align-items: center; column-gap: 8px; height: 30px; cursor: pointer; border-radius: 6px; }
+  .stint-row:hover { background: rgba(255,255,255,0.03); }
+  .stint-row.sel { background: rgba(255,181,71,0.09); }
+  .stint-row .p { font-family: var(--cond); font-size: 15px; color: var(--muted); padding-left: 4px; }
+  .stint-row .n { font-family: var(--cond); font-weight: 700; font-size: 16px; letter-spacing: 0.04em; }
+  .stint-row .g { font-family: var(--cond); font-size: 15px; color: var(--ink2); text-align: right; padding-right: 4px; }
+  .stint-track { position: relative; height: 12px; border-radius: 3px; background: var(--surface2); overflow: hidden; }
+  .stint-track i { position: absolute; top: 0; bottom: 0; border-right: 2px solid var(--surface); }
+  .stint-track b { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); }
+  .c-S { background: #ff5c5c; } .c-M { background: #f5d442; } .c-H { background: #e6eaf0; }
+  .c-I { background: #4ade80; } .c-W { background: #58a6ff; } .c-U { background: #5b6472; }
+  .legend { display: flex; gap: 14px; margin-top: 8px; font-size: 11px; color: var(--ink2); flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend i { width: 10px; height: 10px; border-radius: 2px; }
+  .pw-pick { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
+  .pw-pick select { font-size: 13px; padding: 4px 6px; }
 
   /* Head to head */
   .h2h-pick { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; }
@@ -172,8 +258,9 @@
   .h2h-cols { display: grid; grid-template-columns: 1fr 300px; gap: 14px; align-items: start; }
   #h2h { width: 100%; height: 210px; display: block; }
   @media (max-width: 900px) { .h2h-cols { grid-template-columns: 1fr; } }
-  .lap-fast { color: #35c46f; font-family: var(--mono); }
-  .lap-slow { color: #ff5c5c; font-family: var(--mono); }
+  #h2hLaps td { font-size: 15px; }
+  .lap-fast { color: var(--good); }
+  .lap-slow { color: var(--bad); }
 
   /* Race trace */
   .trace-wrap { position: relative; }
@@ -204,22 +291,73 @@
   .field .hint code { font-family: var(--mono); font-size: 11px; }
   #of1TestOut { margin-top: 8px; padding: 8px 10px; background: var(--surface2); border: 1px solid var(--line); border-radius: 8px; font-family: var(--mono); font-size: 11px; white-space: pre-wrap; word-break: break-word; color: var(--ink2); max-height: 180px; overflow-y: auto; }
   .of1-status { font-size: 12px; margin-bottom: 6px; display: none; }
-  .of1-status.in { display: block; color: #35c46f; }
+  .of1-status.in { display: block; color: var(--good); }
   .of1-status.out { display: block; color: var(--muted); }
-  .of1-status.err { display: block; color: #ff5c5c; }
+  .of1-status.err { display: block; color: var(--bad); }
   .row { display: flex; gap: 8px; align-items: center; }
 
   .empty { color: var(--muted); padding: 18px 4px; text-align: center; font-size: 13px; }
   footer { text-align: center; color: var(--muted); font-size: 12px; padding: 18px; }
   .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--surface2);
     border: 1px solid var(--line); padding: 8px 14px; border-radius: 10px; display: none; z-index: 50; font-size: 13px; }
+
+  /* ---------- phones and narrow windows ---------- */
+  @media (max-width: 899px) {
+    header { padding: 8px 12px; flex-wrap: nowrap; }
+    .sess-btn { display: inline-flex; flex: 1 1 auto; max-width: none; min-width: 76px; }
+    .chip .full { display: none; }
+    .chip .short { display: inline; }
+    .brand { font-size: 20px; }
+    .picker {
+      display: none; position: absolute; left: 0; right: 0; top: 100%; padding: 12px;
+      background: #0d1016; border-bottom: 1px solid var(--line); box-shadow: 0 12px 24px rgba(0,0,0,0.5);
+    }
+    header.picking .picker { display: flex; }
+    .picker select { flex: 1 1 140px; max-width: none; height: 40px; }
+    .picker .btn { height: 40px; flex: 1 1 auto; }
+    .chips { flex-wrap: nowrap; gap: 5px; flex: none; margin-left: 0; }
+    #chipWx, #chipClock { display: none !important; }
+    .chip.sync-ok .lbl { display: none; }
+    .tabs {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; margin: 0; padding: 0 0 env(safe-area-inset-bottom);
+      height: calc(var(--tabbar) + env(safe-area-inset-bottom)); background: #0d1016; border-top: 1px solid var(--line); gap: 0;
+    }
+    .tabs button { flex: 1 1 0; flex-direction: column; justify-content: center; gap: 4px; padding: 0; font-size: 11px; border: 0; border-top: 2px solid transparent; }
+    .tabs button[aria-selected="true"] { border-top-color: var(--accent); }
+    .tabs .ico { width: 22px; height: 22px; }
+    main { padding: 10px 10px 4px; }
+    footer { padding-bottom: calc(var(--tabbar) + 18px + env(safe-area-inset-bottom)); }
+    .toast { bottom: calc(var(--tabbar) + 16px + env(safe-area-inset-bottom)); }
+    .card { padding: 10px; border-radius: 10px; margin-bottom: 10px; }
+    #boardCard { padding: 10px 0 0; }
+    #boardCard h2 { padding: 0 10px; }
+    table.board td { padding: 0 5px; }
+    table.board th { padding: 4px 5px 6px; }
+    table.board td:first-child, table.board th:first-child { padding-left: 10px; }
+    table.board td:last-child, table.board th:last-child { padding-right: 10px; }
+    table.board.race .c-pit { display: none; }
+    table.board.race.gm-int .c-gap, table.board.race.gm-gap .c-int { display: none; }
+    .kpi .v { font-size: 22px; }
+    #ladderCard { display: none !important; }    /* too small to read on a phone; the unwrapped lap covers it */
+    .kpi .s { white-space: normal; }
+  }
+  @media (max-width: 379px) {
+    .brand { display: none; }                    /* the smallest phones: the session name needs the room */
+    header { column-gap: 6px; }
+  }
+  @media (min-width: 900px) { #gapMode { display: none; } }
+  @media (max-width: 899px) { body:not([data-race]) #gapMode { display: none; } }
 </style>
 </head>
 <body>
 
-<header>
-  <div class="brand">PROJECT <em>APEX</em></div>
-  <div class="picker">
+<header id="hdr">
+  <div class="brand">APEX</div>
+  <button class="sess-btn" id="btnSession" type="button" aria-expanded="false" aria-controls="picker" title="Choose a session">
+    <span id="boardTitle">Timing</span>
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+  </button>
+  <div class="picker" id="picker">
     <select id="selYear" aria-label="Season"></select>
     <select id="selMeeting" aria-label="Grand Prix"></select>
     <select id="selSession" aria-label="Session"></select>
@@ -229,12 +367,26 @@
   <div class="chips">
     <span class="chip" id="chipMode">idle</span>
     <span class="chip" id="chipSync" style="display:none"></span>
-    <span class="chip" id="chipLap" style="display:none"></span>
     <span class="chip" id="chipFlag" style="display:none"></span>
     <span class="chip" id="chipWx" style="display:none"></span>
     <span class="chip" id="chipClock" style="display:none"></span>
-    <button class="btn" id="btnSettings" title="Settings">⚙︎</button>
+    <span class="chip" id="chipLap" style="display:none"></span>
+    <button class="btn icon" id="btnSettings" title="Settings" aria-label="Settings">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
   </div>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Views">
+    <button type="button" role="tab" data-tab="timing" aria-selected="true">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Timing</button>
+    <button type="button" role="tab" data-tab="track" aria-selected="false">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg>Track</button>
+    <button type="button" role="tab" data-tab="strategy" aria-selected="false">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/><path d="M12 3.5v5M12 15.5v5M3.5 12h5M15.5 12h5"/></svg>Strategy</button>
+    <button type="button" role="tab" data-tab="radio" aria-selected="false">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>Radio</button>
+    <button type="button" role="tab" data-tab="claude" aria-selected="false">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.3 6.7L21 12l-6.7 2.3L12 21l-2.3-6.7L3 12l6.7-2.3z"/></svg>Claude</button>
+  </nav>
 </header>
 
 <main>
@@ -250,33 +402,73 @@
     <span class="time" id="replayTime"></span>
   </div>
 
-  <div class="card" id="ribbonCard" style="display:none">
-    <h2>Unwrapped lap <span class="right" style="color:var(--muted)">start/finish at both ends · tap a car</span></h2>
+  <div class="card" id="ribbonCard" data-tabs="timing track" style="display:none">
+    <h2>Unwrapped lap <span class="right" style="color:var(--muted)">S/F → S/F · tap a car</span></h2>
     <canvas id="ribbon" aria-label="Every car's position around the lap"></canvas>
+  </div>
+
+  <div class="card story" id="storyCard" data-tabs="timing" style="display:none" aria-live="polite">
+    <div class="story-ico" id="storyIco"></div>
+    <div><div class="story-t" id="storyTitle"></div><div class="story-d" id="storyDesc"></div></div>
   </div>
 
   <div class="grid">
     <div>
-      <div class="card">
-        <h2 id="boardTitle">Timing</h2>
+      <div class="card" id="boardCard" data-tabs="timing">
+        <h2>Timing
+          <span class="right">
+            <span class="seg" id="gapMode" role="group" aria-label="Gap shown">
+              <button type="button" data-v="int" aria-pressed="true">Interval</button>
+              <button type="button" data-v="gap" aria-pressed="false">To leader</button>
+            </span>
+            <span id="fieldCount" style="color:var(--muted)"></span>
+          </span>
+        </h2>
         <div class="tbl-wrap">
           <table class="board" id="board"><thead></thead><tbody></tbody></table>
         </div>
         <div class="empty" id="boardEmpty">No timing data yet — pick a session or hit Demo.</div>
       </div>
-      <div class="card" id="stratCard" style="display:none">
-        <h2>Strategy <span class="right" style="color:var(--muted)">model est. · pit loss ~22s</span></h2>
+
+      <div class="card" id="pitCard" data-tabs="strategy">
+        <h2>Pit wall
+          <span class="right pw-pick"><label for="pwCar">Watching</label><select id="pwCar"></select></span>
+        </h2>
+        <div id="pwBody" style="display:none">
+          <div class="pw-kpis" id="pwKpis"></div>
+          <div class="pw-cols">
+            <div>
+              <div class="sub"><span id="pwChartTitle">Gap to car ahead · last 10 laps</span><span id="pwChartDelta"></span></div>
+              <svg id="pwChart" viewBox="0 0 400 112" preserveAspectRatio="none" role="img" aria-label="Gap to the car ahead over the last ten laps"></svg>
+              <div class="pw-pit" id="pwPit"></div>
+            </div>
+            <div>
+              <div class="sub"><span>Stints</span><span id="pwStintLaps"></span></div>
+              <div id="pwStints"></div>
+              <div class="legend">
+                <span><i class="c-S"></i>Soft</span><span><i class="c-M"></i>Medium</span><span><i class="c-H"></i>Hard</span>
+                <span><i class="c-I"></i>Inter</span><span><i class="c-W"></i>Wet</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="empty" id="pwEmpty">The pit wall opens once a race is under way.</div>
+      </div>
+
+      <div class="card" id="stratCard" data-tabs="strategy" style="display:none">
+        <h2>Pit windows <span class="right" style="color:var(--muted)">model est. · pit loss ~22s</span></h2>
         <div class="tbl-wrap">
           <table class="board" id="strat"><thead></thead><tbody></tbody></table>
         </div>
       </div>
     </div>
+
     <div>
-      <div class="card" id="ladderCard" style="display:none">
+      <div class="card" id="ladderCard" data-tabs="track" style="display:none">
         <h2>Track gaps <span class="right" id="ladderScale"></span></h2>
         <svg id="ladder" viewBox="0 0 1000 150" role="img" aria-label="Gaps to leader visualised on a strip"></svg>
       </div>
-      <div class="card">
+      <div class="card" id="aiCard" data-tabs="claude wide">
         <h2>Race intelligence
           <span class="right">
             <button class="btn" id="btnAsk" title="Ask Claude for a strategic read">✦ Ask Claude</button>
@@ -286,15 +478,16 @@
         <div class="feed" id="feed"></div>
         <div class="empty" id="feedEmpty">Insights will appear here as the session unfolds.</div>
       </div>
-      <div class="card" id="radioCard" style="display:none">
-        <h2>Team radio 📻 <span class="right" id="radioCount"></span></h2>
+      <div class="card" id="radioCard" data-tabs="radio wide" style="display:none">
+        <h2>Team radio <span class="right" id="radioCount"></span></h2>
         <div id="radioList"></div>
         <div class="radio-more" id="radioMore"></div>
       </div>
+      <div class="card empty" id="radioEmpty" data-tabs="radio">No team radio yet this session.</div>
     </div>
   </div>
 
-  <div class="card" id="traceCard" style="display:none">
+  <div class="card" id="traceCard" data-tabs="track" style="display:none">
     <h2>Race trace <span class="right" style="color:var(--muted)">gap to leader’s average pace — up is ahead</span></h2>
     <div class="trace-wrap">
       <canvas id="trace"></canvas>
@@ -302,12 +495,12 @@
     </div>
   </div>
 
-  <div class="card" id="h2hCard" style="display:none">
+  <div class="card" id="h2hCard" data-tabs="track" style="display:none">
     <h2>Head to head
       <span class="right h2h-pick">
-        <select id="h2hA"></select>
+        <select id="h2hA" aria-label="First driver"></select>
         <span style="color:var(--muted)">vs</span>
-        <select id="h2hB"></select>
+        <select id="h2hB" aria-label="Second driver"></select>
       </span>
     </h2>
     <div class="h2h-stats" id="h2hStats"></div>
@@ -319,6 +512,7 @@
     </div>
   </div>
 
+  <div class="card empty" id="trackEmpty" data-tabs="track" style="display:none">Track views appear once a race is running.</div>
 </main>
 
 <footer>
@@ -421,6 +615,21 @@ function teamColor(hex) {
   let guard = 0;
   while (lum() < 0.09 && guard++ < 6) { r = Math.round(r + (255-r)*0.22); g = Math.round(g + (255-g)*0.22); b = Math.round(b + (255-b)*0.22); }
   return `rgb(${r},${g},${b})`;
+}
+
+/* A driver's colour on screen. Team colours come from the feed, but a few
+   2026 teams land on near-identical shades (two reds, three greys/blacks),
+   which makes a 22-car tower hard to read. Those get distinct tones that keep
+   the team's character; everyone else keeps the feed's colour. */
+const TEAM_TUNE = [
+  [/audi|sauber/i, "#c3cbd4"],      // titanium, so it no longer reads as a second Ferrari
+  [/haas/i, "#f0f1f3"],             // white
+  [/cadillac/i, "#8c96a6"],         // steel
+];
+function driverColour(d) {
+  const name = d?.team_name || "";
+  for (const [re, col] of TEAM_TUNE) if (re.test(name)) return col;
+  return teamColor(d?.team_colour);
 }
 
 /* ============================== config ============================== */
@@ -753,7 +962,7 @@ function ingest(batch, opts = {}) {
     let h = S.intervalHist.get(r.driver_number);
     if (!h) { h = []; S.intervalHist.set(r.driver_number, h); }
     h.push({ t: Date.parse(r.date), gap: num(r.gap_to_leader), interval: num(r.interval) });
-    if (h.length > 240) h.splice(0, h.length - 240);
+    if (h.length > 600) h.splice(0, h.length - 600);   // ~10+ laps at the feed's ~4s cadence
   }
 
   if (batch.weather && batch.weather.length) S.weather = batch.weather[batch.weather.length - 1];
@@ -1039,13 +1248,17 @@ function render() {
   renderHeader();
   const rows = computeRows();
   renderBoard(rows);
+  renderStory(rows);
   renderLadder(rows);
   renderRibbon(rows);
+  renderPitWall(rows);
   renderStrategy(rows);
   renderTrace();
   renderH2H(rows);
   renderFeed();
   renderRadio();
+  const trackShown = ["#ribbonCard", "#ladderCard", "#traceCard", "#h2hCard"].some(id => $(id).style.display !== "none");
+  $("#trackEmpty").style.display = trackShown ? "none" : "";
 }
 
 function renderHeader() {
@@ -1058,32 +1271,38 @@ function renderHeader() {
   if (S.mode === "live") {
     sync.style.display = "";
     const push = S.transport === "mqtt";
-    if (push && S.push?.state === "retrying") { sync.className = "chip sync-stale"; sync.textContent = "↻ reconnecting"; }
-    else if (push && S.push?.state === "signin") { sync.className = "chip sync-stale"; sync.textContent = "🔐 sign in"; }
-    else if (!S.lastDataAt) { sync.className = "chip"; sync.textContent = push ? "⏳ connecting push…" : "⏳ waiting for data"; }
+    let cls = "chip", html;
+    if (push && S.push?.state === "retrying") { cls = "chip sync-stale"; html = "↻ reconnecting"; }
+    else if (push && S.push?.state === "signin") { cls = "chip sync-stale"; html = "sign in needed"; }
+    else if (!S.lastDataAt) html = push ? "connecting push…" : "waiting for data";
     else {
       const age = Math.round((Date.now() - S.lastDataAt) / 1000);
       const ok = age <= Math.max(12, cfg.pollSec * 3);
-      sync.className = "chip " + (ok ? "sync-ok" : "sync-stale");
-      sync.textContent = ok ? (push ? "● live push" : "● updating") : `⚠ stalled ${age < 120 ? age + "s" : Math.round(age / 60) + "m"}`;
+      cls = "chip " + (ok ? "sync-ok" : "sync-stale");
+      // on a phone the healthy state shrinks to its dot; trouble always spells itself out
+      html = ok ? `●<span class="lbl">${push ? " live push" : " updating"}</span>` : `⚠ stalled ${age < 120 ? age + "s" : Math.round(age / 60) + "m"}`;
     }
+    if (sync.className !== cls) sync.className = cls;
+    setHTML(sync, html);
   } else sync.style.display = "none";
 
   const lapChip = $("#chipLap");
   const qi = qualiInfo();
   if (S.isRace && S.maxLap > 0) {
     lapChip.style.display = "";
-    lapChip.textContent = "Lap " + S.maxLap + (S.totalLaps ? " / " + S.totalLaps : "") + (S.chequered ? " 🏁" : "");
+    setHTML(lapChip, `<span class="full">Lap </span><span class="short">L</span>${S.maxLap}${S.totalLaps ? " / " + S.totalLaps : ""}${S.chequered ? '<span class="full"> · finished</span>' : ""}`);
   } else if (qi) {
     lapChip.style.display = "";
-    lapChip.textContent = `Q${qi.active + 1}` + (qi.cutN != null ? ` · cut P${qi.cutN}` : "");
-  } else { lapChip.style.display = "none"; lapChip.textContent = ""; }
+    setHTML(lapChip, `Q${qi.active + 1}` + (qi.cutN != null ? `<span class="full"> · cut P${qi.cutN}</span>` : ""));
+  } else { lapChip.style.display = "none"; setHTML(lapChip, ""); }
 
   const flagChip = $("#chipFlag");
   if (S.flag) {
     flagChip.style.display = "";
     flagChip.className = "chip flag-" + S.flag;
-    flagChip.textContent = S.flag === "SC" ? "SAFETY CAR" : S.flag === "VSC" ? "VIRTUAL SC" : S.flag + " FLAG";
+    setHTML(flagChip, S.flag === "SC" ? '<span class="full">SAFETY CAR</span><span class="short">SC</span>'
+      : S.flag === "VSC" ? '<span class="full">VIRTUAL SC</span><span class="short">VSC</span>'
+      : esc(S.flag) + '<span class="full"> FLAG</span>');
   } else flagChip.style.display = "none";
 
   const wx = $("#chipWx");
@@ -1092,19 +1311,34 @@ function renderHeader() {
     const bits = [];
     if (S.weather.track_temperature != null) bits.push(`trk ${Math.round(S.weather.track_temperature)}°`);
     if (S.weather.air_temperature != null) bits.push(`air ${Math.round(S.weather.air_temperature)}°`);
-    wx.textContent = "🌡 " + bits.join(" · ") + (S.weather.rainfall > 0 ? " · 🌧 rain" : "");
+    wx.textContent = bits.join(" · ") + (S.weather.rainfall > 0 ? " · rain" : "");
   } else wx.style.display = "none";
 
   const t = $("#boardTitle");
-  if (S.session) {
-    t.textContent = `${S.session.session_name || "Session"} — ${S.session.circuit_short_name || S.session.country_name || ""}`;
-  } else t.textContent = "Timing";
+  const title = S.session
+    ? [S.session.circuit_short_name || S.session.country_name, S.session.session_name || "Session"].filter(Boolean).join(" · ")
+    : "Choose a session";
+  if (t.textContent !== title) t.textContent = title;
+  if (S.isRace) document.body.dataset.race = ""; else delete document.body.dataset.race;
 }
 
+/* Tyre as a round compound badge plus its age in laps. */
+function tyreHTML(t, withAge = true) {
+  return `<span class="tyrecell"><span class="tyre ${t.cls}" title="${esc(t.compound || "unknown")}">${t.letter}</span>`
+    + (withAge ? `<span class="tyre-age">${t.age != null ? t.age : ""}</span>` : "") + `</span>`;
+}
+
+/* Interval or gap-to-leader on a phone (wide screens show both). */
+let gapMode = (() => { try { return localStorage.getItem("apex.gapMode") === "gap" ? "gap" : "int"; } catch { return "int"; } })();
+
 function renderBoard(rows) {
-  const thead = $("#board thead"), tbody = $("#board tbody");
+  const table = $("#board"), thead = $("#board thead"), tbody = $("#board tbody");
   const has = rows.some(r => r.last != null || r.gap != null || S.latestPos.size > 0);
   $("#boardEmpty").style.display = (rows.length && has) ? "none" : "block";
+  const cls = "board" + (S.isRace ? " race gm-" + gapMode : "");
+  if (table.className !== cls) table.className = cls;
+  const fc = rows.length ? `${rows.length} cars` : "";
+  if ($("#fieldCount").textContent !== fc) $("#fieldCount").textContent = fc;
   const EPS = 0.0005;
   const lapCls = r => {
     if (r.last == null) return "";
@@ -1115,26 +1349,28 @@ function renderBoard(rows) {
   const drvCell = (r, d) => {
     const delta = r.posDelta;
     const arrow = (delta != null && delta !== 0)
-      ? ` <span class="delta ${delta > 0 ? "up" : "down"}">${delta > 0 ? "▲" : "▼"}${Math.abs(delta)}</span>` : "";
+      ? `<span class="delta ${delta > 0 ? "up" : "down"}">${delta > 0 ? "▲" : "▼"}${Math.abs(delta)}</span>` : "";
     return `<td class="drv" title="${esc(d.full_name || "")} — ${esc(d.team_name || "")}">
-      <span class="tla"><span class="teambar" style="background:${teamColor(d.team_colour)}"></span>${esc(tla(r.n))}${arrow}</span></td>`;
+      <span class="tla"><span class="teambar" style="background:${driverColour(d)}"></span>${esc(tla(r.n))}${arrow}</span></td>`;
   };
   if (S.isRace) {
-    setHTML(thead, "<tr><th>P</th><th>Driver</th><th>Gap</th><th>Int</th><th>Last</th><th>Tyre</th><th>Pit</th></tr>");
+    setHTML(thead, `<tr><th>P</th><th>Driver</th><th class="c-gap">Gap</th><th class="c-int">Int</th><th class="c-last">Last</th><th>Tyre</th><th class="c-pit">Pit</th></tr>`);
     syncRows(tbody, rows.map(r => {
       const d = S.drivers.get(r.n) || {};
+      const lead = r.gap === "LEADER" ? '<span class="lead">Leader</span>' : null;
+      const close = typeof r.interval === "number" && r.interval < 1;   // inside Overtake Mode range
       return { key: String(r.n), n: r.n, cls: S.focus === r.n ? "sel" : "", html: `
         <td class="pos">${r.pos < 99 ? r.pos : "—"}</td>
         ${drvCell(r, d)}
-        <td>${r.gap === "LEADER" ? '<span style="color:var(--muted)">Leader</span>' : esc(fmtGap(r.gap))}</td>
-        <td>${esc(fmtGap(r.interval))}</td>
-        <td class="${lapCls(r)}">${fmtLap(r.last)}</td>
-        <td><span class="tyre ${r.tyre.cls}">${r.tyre.letter}${r.tyre.age != null ? " " + r.tyre.age : ""}</span></td>
-        <td>${r.pits || 0}</td>` };
+        <td class="c-gap">${lead || esc(fmtGap(r.gap))}</td>
+        <td class="c-int${close ? " close" : ""}">${lead || esc(fmtGap(r.interval))}</td>
+        <td class="c-last ${lapCls(r)}">${fmtLap(r.last)}</td>
+        <td>${tyreHTML(r.tyre)}</td>
+        <td class="c-pit">${r.pits || 0}</td>` };
     }));
   } else {
     const quali = rows.some(r => r.seg != null);
-    setHTML(thead, `<tr><th>P</th><th>Driver</th><th>Best${quali ? ` (Q${rows[0].seg + 1})` : ""}</th><th>Gap</th><th>Last</th><th>Tyre</th><th>${quali ? "Cutoff" : "Laps"}</th></tr>`);
+    setHTML(thead, `<tr><th>P</th><th>Driver</th><th>Best${quali ? ` (Q${rows[0].seg + 1})` : ""}</th><th>Gap</th><th class="c-last">Last</th><th>Tyre</th><th>${quali ? "Cutoff" : "Laps"}</th></tr>`);
     syncRows(tbody, rows.map(r => {
       const d = S.drivers.get(r.n) || {};
       const isFL = S.sessionBest && S.sessionBest.n === r.n;
@@ -1142,19 +1378,29 @@ function renderBoard(rows) {
       if (quali) {
         lastCell = r.drop
           ? (r.cutDelta != null ? `<span class="cut-out">+${r.cutDelta.toFixed(3)}</span>` : `<span class="cut-out">no time</span>`)
-          : (r.cutDelta != null && r.cutDelta < 0 ? `<span class="cut-safe">−${Math.abs(r.cutDelta).toFixed(3)}</span>` : '<span style="color:var(--muted)">—</span>');
+          : (r.cutDelta != null && r.cutDelta < 0 ? `<span class="cut-safe">−${Math.abs(r.cutDelta).toFixed(3)}</span>` : '<span class="lead">—</span>');
       } else lastCell = String(r.lapsRun || 0);
       return { key: String(r.n), n: r.n, cls: (S.focus === r.n ? "sel" : "") + (r.drop ? " drop" : ""), html: `
         <td class="pos">${r.pos}</td>
         ${drvCell(r, d)}
         <td class="${isFL ? "best" : ""}">${fmtLap(r.best)}</td>
-        <td>${r.gap === "FASTEST" ? '<span style="color:var(--muted)">—</span>' : esc(fmtGap(r.gap))}</td>
-        <td>${fmtLap(r.last)}</td>
-        <td><span class="tyre ${r.tyre.cls}">${r.tyre.letter}</span></td>
+        <td>${r.gap === "FASTEST" ? '<span class="lead">—</span>' : esc(fmtGap(r.gap))}</td>
+        <td class="c-last">${fmtLap(r.last)}</td>
+        <td>${tyreHTML(r.tyre, false)}</td>
         <td>${lastCell}</td>` };
     }));
   }
 }
+
+$("#gapMode").addEventListener("click", e => {
+  const b = e.target.closest("button[data-v]");
+  if (!b) return;
+  gapMode = b.dataset.v;
+  try { localStorage.setItem("apex.gapMode", gapMode); } catch {}
+  for (const x of $("#gapMode").querySelectorAll("button")) x.setAttribute("aria-pressed", String(x === b));
+  render();
+});
+for (const x of $("#gapMode").querySelectorAll("button")) x.setAttribute("aria-pressed", String(x.dataset.v === gapMode));
 
 $("#board tbody").addEventListener("click", e => {
   const tr = e.target.closest("tr[data-n]");
@@ -1180,7 +1426,7 @@ function renderLadder(rows) {
   for (const s of [0, 1, 2, 5, 10, 20, 40, 80]) {
     if (s > maxG) break;
     svg += `<line x1="${X(s)}" y1="${y0 - 5}" x2="${X(s)}" y2="${y0 + 5}" stroke="rgba(255,255,255,0.18)"/>
-            <text x="${X(s)}" y="${y0 + 22}" fill="#66707e" font-size="10" text-anchor="middle">${s}</text>`;
+            <text x="${X(s)}" y="${y0 + 22}" fill="#8a93a3" font-size="10" text-anchor="middle">${s}</text>`;
   }
   let lastX = -99, lane = 0;
   for (const r of pts) {
@@ -1189,14 +1435,14 @@ function renderLadder(rows) {
     lane = (x - lastX < 34) ? (lane + 1) % 3 : 0;
     lastX = x;
     const d = S.drivers.get(r.n) || {};
-    const col = teamColor(d.team_colour);
+    const col = driverColour(d);
     const yLab = lane === 0 ? y0 - 16 : lane === 1 ? y0 - 40 : y0 - 62;
     const focused = S.focus === r.n;
     const dim = S.focus != null && !focused;
     svg += `<g opacity="${dim ? 0.3 : 1}"><title>P${r.pos} ${esc(tla(r.n))} ${r.pos === 1 ? "leader" : "+" + (num(r.gap) ?? 0).toFixed(1) + "s"}</title>
       <line x1="${x}" y1="${yLab + 5}" x2="${x}" y2="${y0}" stroke="rgba(255,255,255,0.15)"/>
-      <circle cx="${x}" cy="${y0}" r="${focused ? 8 : 6.5}" fill="${col}" stroke="${focused ? "#e8ecf3" : "#0b0e14"}" stroke-width="2"/>
-      <text x="${x}" y="${yLab}" fill="#e8ecf3" font-size="11.5" font-weight="700" text-anchor="middle">${esc(tla(r.n))}</text></g>`;
+      <circle cx="${x}" cy="${y0}" r="${focused ? 8 : 6.5}" fill="${col}" stroke="${focused ? "#eef1f6" : "#12151c"}" stroke-width="2"/>
+      <text x="${x}" y="${yLab}" fill="#eef1f6" font-size="13.5" font-weight="700" font-family="Barlow Condensed, system-ui, sans-serif" text-anchor="middle">${esc(tla(r.n))}</text></g>`;
   }
   setHTML($("#ladder"), svg);
 }
@@ -1284,12 +1530,12 @@ function renderTrace() {
   for (let v = Math.ceil(vmin / step) * step; v <= vmax; v += step) {
     ctx.strokeStyle = "rgba(255,255,255,0.06)"; ctx.beginPath();
     ctx.moveTo(padL, yOf(v)); ctx.lineTo(w - padR, yOf(v)); ctx.stroke();
-    ctx.fillStyle = "#66707e"; ctx.fillText((v > 0 ? "+" : "") + v + "s", padL - 6, yOf(v));
+    ctx.fillStyle = "#8a93a3"; ctx.fillText((v > 0 ? "+" : "") + v + "s", padL - 6, yOf(v));
   }
   ctx.textAlign = "center"; ctx.textBaseline = "top";
   const lapStep = hi - lo > 40 ? 10 : 5;
   for (let l = Math.max(lapStep, Math.ceil(lo / lapStep) * lapStep); l <= hi; l += lapStep) {
-    ctx.fillStyle = "#66707e"; ctx.fillText("L" + l, xOf(l), h - padB + 6);
+    ctx.fillStyle = "#8a93a3"; ctx.fillText("L" + l, xOf(l), h - padB + 6);
   }
 
   // hover crosshair
@@ -1312,7 +1558,7 @@ function renderTrace() {
     const nth = (teamSeen.get(team) || 0); teamSeen.set(team, nth + 1);
     const focused = S.focus === s.n;
     ctx.globalAlpha = (S.focus != null && !focused) ? 0.22 : 1;
-    ctx.strokeStyle = teamColor(d.team_colour);
+    ctx.strokeStyle = driverColour(d);
     ctx.lineWidth = focused ? 3 : 2;
     ctx.setLineDash(nth && !focused ? [6, 4] : nth ? [8, 5] : []);
     ctx.beginPath();
@@ -1323,7 +1569,7 @@ function renderTrace() {
       lastPt = { x, y };
     }
     ctx.stroke(); ctx.setLineDash([]);
-    if (lastPt) labels.push({ y: lastPt.y, text: tla(s.n), col: teamColor(d.team_colour), dim: S.focus != null && !focused });
+    if (lastPt) labels.push({ y: lastPt.y, text: tla(s.n), col: driverColour(d), dim: S.focus != null && !focused });
   }
   ctx.globalAlpha = 1;
   // direct labels: push apart top-down, then re-pack bottom-up so the stack stays on the canvas
@@ -1334,7 +1580,7 @@ function renderTrace() {
     labels[labels.length - 1].y = yFloor;
     for (let i = labels.length - 2; i >= 0; i--) if (labels[i].y > labels[i + 1].y - 12) labels[i].y = labels[i + 1].y - 12;
   }
-  ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.font = "700 11px system-ui, sans-serif";
+  ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.font = '700 13px "Barlow Condensed", system-ui, sans-serif';
   for (const L of labels) {
     ctx.globalAlpha = L.dim ? 0.35 : 1;
     ctx.fillStyle = L.col; ctx.fillText(L.text, w - padR + 6, Math.max(padT, L.y));
@@ -1449,11 +1695,11 @@ function drawRibbon(lay) {
   ctx.beginPath(); ctx.moveTo(X(0), y0); ctx.lineTo(X(1), y0); ctx.stroke();
   for (const x of [X(0), X(1)]) {
     for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) {
-      ctx.fillStyle = (i + j) % 2 ? "#e8ecf3" : "#0b0e14";
+      ctx.fillStyle = (i + j) % 2 ? "#eef1f6" : "#12151c";
       ctx.fillRect(x - 4 + j * 4, y0 - 8 + i * 4, 4, 4);
     }
   }
-  ctx.font = "10px ui-monospace, Menlo, monospace"; ctx.fillStyle = "#66707e"; ctx.textBaseline = "top";
+  ctx.font = "10px ui-monospace, Menlo, monospace"; ctx.fillStyle = "#8a93a3"; ctx.textBaseline = "top";
   ctx.textAlign = "left"; ctx.fillText("S/F", X(0) - 8, y0 + 12);
   ctx.textAlign = "right"; ctx.fillText("S/F →", X(1) + 10, y0 + 12);
   if (lay.sectors) {
@@ -1475,14 +1721,14 @@ function drawRibbon(lay) {
     // and the followed car always get one, the rest keep their dot
     if (lane < 0 && (c.pos === 1 || c.n === S.focus)) lane = laneLast.indexOf(Math.min(...laneLast));
     if (lane >= 0) laneLast[lane] = x;
-    return { c, x, ly: lane >= 0 ? y0 - 18 - lane * 14 : null };
+    return { c, x, ly: lane >= 0 ? y0 - 18 - lane * 15 : null };
   });
   placed.sort((a, b) => (a.c.n === S.focus) - (b.c.n === S.focus) || (a.c.pos === 1) - (b.c.pos === 1));
   ribbon.hits = [];
   ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
   for (const { c, x, ly } of placed) {
     const d = S.drivers.get(c.n) || {};
-    const col = teamColor(d.team_colour);
+    const col = driverColour(d);
     const focused = S.focus === c.n, dim = S.focus != null && !focused;
     ctx.globalAlpha = dim ? 0.3 : 1;
     if (ly != null) {
@@ -1491,14 +1737,14 @@ function drawRibbon(lay) {
     }
     const r = focused || c.pos === 1 ? 7.5 : 6;
     ctx.beginPath(); ctx.arc(x, y0, r, 0, Math.PI * 2);
-    if (c.lapped) { ctx.fillStyle = "#0b0e14"; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.stroke(); }
+    if (c.lapped) { ctx.fillStyle = "#12151c"; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.stroke(); }
     else {
       ctx.fillStyle = col; ctx.fill();
-      ctx.strokeStyle = focused || c.pos === 1 ? "#e8ecf3" : "#0b0e14"; ctx.lineWidth = 2; ctx.stroke();
+      ctx.strokeStyle = focused || c.pos === 1 ? "#eef1f6" : "#12151c"; ctx.lineWidth = 2; ctx.stroke();
     }
     if (ly != null) {
-      ctx.font = (c.pos === 1 ? "800 " : "700 ") + "11px system-ui, sans-serif";
-      ctx.fillStyle = "#e8ecf3";
+      ctx.font = '700 14px "Barlow Condensed", system-ui, sans-serif';
+      ctx.fillStyle = "#eef1f6";
       ctx.fillText(tla(c.n) + (c.lapped ? " +1L" : ""), x, ly);
     }
     ribbon.hits.push({ n: c.n, x, y: y0 });
@@ -1519,7 +1765,7 @@ function renderRibbon(rows) {
 }
 function ribbonTick(ts) {
   ribbon.raf = 0;
-  if (!ribbonMoving() || document.hidden || !ribbon.layout.length) return;
+  if (!ribbonMoving() || document.hidden || !ribbon.layout.length || !$("#ribbon").offsetParent) return;
   if (ts - ribbon.lastDraw >= 33) { ribbon.lastDraw = ts; drawRibbon(ribbonLayout(ribbon.rows, sessionNow())); }
   ribbon.raf = requestAnimationFrame(ribbonTick);
 }
@@ -1578,7 +1824,7 @@ function renderH2H(rows) {
   selA.value = String(a); selB.value = String(b);
 
   const dA = S.drivers.get(a) || {}, dB = S.drivers.get(b) || {};
-  const colA = teamColor(dA.team_colour), colB = teamColor(dB.team_colour);
+  const colA = driverColour(dA), colB = driverColour(dB);
 
   // stat chips
   const gA = S.latestInterval.get(a), gB = S.latestInterval.get(b);
@@ -1626,7 +1872,7 @@ function drawH2HChart(cv, a, b, dpr, w, h, colA, colB) {
     for (let v = Math.ceil(vmin / step) * step; v <= vmax; v += step) {
       ctx.strokeStyle = v === 0 ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.06)";
       ctx.beginPath(); ctx.moveTo(padL, yOf(v)); ctx.lineTo(w - padR, yOf(v)); ctx.stroke();
-      ctx.fillStyle = "#66707e"; ctx.fillText((v > 0 ? "+" : "") + v + "s", padL - 6, yOf(v));
+      ctx.fillStyle = "#8a93a3"; ctx.fillText((v > 0 ? "+" : "") + v + "s", padL - 6, yOf(v));
     }
     // time axis: minutes before "now"
     ctx.textAlign = "center"; ctx.textBaseline = "top";
@@ -1635,16 +1881,16 @@ function drawH2HChart(cv, a, b, dpr, w, h, colA, colB) {
     for (let m = 0; m <= mins; m += mStep) {
       const t = t1 - m * 60000;
       if (t < t0) break;
-      ctx.fillStyle = "#66707e"; ctx.fillText(m === 0 ? "now" : `−${m}m`, xOf(t), h - padB + 5);
+      ctx.fillStyle = "#8a93a3"; ctx.fillText(m === 0 ? "now" : `−${m}m`, xOf(t), h - padB + 5);
     }
     ctx.strokeStyle = colB; ctx.lineWidth = 2.2; ctx.beginPath();
     pts.forEach((p, i) => { const x = xOf(p.t), y = yOf(Math.max(vmin, Math.min(vmax, p.v))); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
     ctx.stroke();
-    ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.font = "700 11px system-ui, sans-serif";
+    ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.font = '700 13px "Barlow Condensed", system-ui, sans-serif';
     ctx.fillStyle = colB;
     ctx.fillText(`${tla(b)} vs ${tla(a)} — above 0: ${tla(b)} behind, below 0: ${tla(b)} ahead`, padL + 4, padT - 7);
   } else {
-    ctx.fillStyle = "#66707e"; ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "center";
+    ctx.fillStyle = "#8a93a3"; ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "center";
     ctx.fillText("Not enough shared interval history yet", w / 2, h / 2);
   }
 }
@@ -1733,6 +1979,7 @@ function lapAtDate(n, t) {
 const RADIO_SHOWN = 14;
 function renderRadio() {
   const card = $("#radioCard");
+  $("#radioEmpty").style.display = S.radio.length ? "none" : "";
   if (!S.radio.length) { card.style.display = "none"; return; }
   card.style.display = "block";
   const sorted = [...S.radio].sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
@@ -1749,11 +1996,11 @@ function renderRadio() {
     const playing = radioPlayingKey === key;
     const btn = r.recording_url
       ? `<button class="radio-play" data-key="${esc(key)}" data-url="${esc(r.recording_url)}" title="Play radio clip">${playing ? "⏸" : "▶"}</button>`
-      : `<span class="radio-play" style="opacity:.35;text-align:center;line-height:24px">📻</span>`;
+      : `<span class="radio-play" style="opacity:.4;display:grid;place-items:center" title="No recording"><svg class="ico" style="width:14px;height:14px" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></span>`;
     const text = r.demo_text ? `<span class="radio-text">“${esc(r.demo_text)}”</span>` : `<span class="radio-text" style="color:var(--muted)">radio message</span>`;
     return `<div class="radio-row${dim ? " dim" : ""}${playing ? " playing" : ""}">
       ${btn}
-      <span class="tla"><span class="teambar" style="background:${teamColor(d.team_colour)}"></span>${esc(tla(n))}</span>
+      <span class="tla"><span class="teambar" style="background:${driverColour(d)}"></span>${esc(tla(n))}</span>
       ${text}
       <span class="when">${esc(when)}</span>
     </div>`;
@@ -1838,7 +2085,7 @@ function renderStrategy(rows) {
   card.style.display = show ? "block" : "none";
   if (!show) return;
   const top = rows.filter(r => r.pos < 99).slice(0, 10);
-  setHTML($("#strat thead"), "<tr><th>Driver</th><th>Tyre</th><th>Deg/lap</th><th>Pit window</th><th>Undercut ahead</th></tr>");
+  setHTML($("#strat thead"), "<tr><th>Driver</th><th class=\"l\">Tyre</th><th>Deg/lap</th><th>Pit window</th><th>Undercut ahead</th></tr>");
   syncRows($("#strat tbody"), top.map((r, i) => {
     const d = S.drivers.get(r.n) || {};
     const w = pitWindow(r.n);
@@ -1853,8 +2100,8 @@ function renderStrategy(rows) {
       : u.laps <= 4 ? `<span class="und-near">~${u.laps} laps on ${tla(top[i - 1].n)}</span>`
       : `<span style="color:var(--muted)">weak (~${u.laps} laps)</span>`;
     return { key: String(r.n), n: r.n, cls: S.focus === r.n ? "sel" : "", html: `
-      <td class="drv"><span class="tla"><span class="teambar" style="background:${teamColor(d.team_colour)}"></span>${esc(tla(r.n))}</span></td>
-      <td><span class="tyre ${r.tyre.cls}">${r.tyre.letter}${r.tyre.age != null ? " " + r.tyre.age : ""}</span></td>
+      <td class="drv"><span class="tla"><span class="teambar" style="background:${driverColour(d)}"></span>${esc(tla(r.n))}</span></td>
+      <td class="l">${tyreHTML(r.tyre)}</td>
       <td>${deg != null ? (deg >= 0 ? "+" : "") + deg.toFixed(2) + "s" : "—"}</td>
       <td>${winTxt}</td>
       <td>${undTxt}</td>` };
@@ -1867,6 +2114,272 @@ $("#strat tbody").addEventListener("click", e => {
   const n = parseInt(tr.dataset.n, 10);
   S.focus = S.focus === n ? null : n;
   render();
+});
+
+/* ============================== the story right now ==============================
+   One line under the ribbon that says what matters at this moment: a flag, the
+   closest fight near the front, who's closing, or who leads. In qualifying, the
+   elimination line; in practice, the fastest time. */
+const ICONS = {
+  trend: '<path d="M4 17l6-6 4 4 6-8"/><path d="M14 7h6v6"/>',
+  flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  finish: '<path d="M5 21V4h14v9H5"/><path d="M9 4v9M13 4v9M5 8.5h14"/>',
+};
+const svgIcon = name => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+
+/* How a car's interval to the car ahead moved over about the last `laps` laps. */
+function intervalTrend(n, laps = 5) {
+  const h = (S.intervalHist.get(n) || []).filter(x => typeof x.interval === "number" && isFinite(x.t));
+  if (h.length < 2) return null;
+  const last = h[h.length - 1];
+  const lapMs = (refLapSec(n) || 90) * 1000;
+  let past = null;
+  for (let j = h.length - 2; j >= 0; j--) if (last.t - h[j].t >= laps * lapMs * 0.95) { past = h[j]; break; }
+  if (!past) { past = h[0]; if (last.t - past.t < 2 * lapMs) return null; }
+  return { change: last.interval - past.interval, laps: Math.max(1, Math.round((last.t - past.t) / lapMs)) };
+}
+const trendTxt = tr => (tr && Math.abs(tr.change) >= 0.3)
+  ? ` · gap ${tr.change < 0 ? "down" : "up"} ${Math.abs(tr.change).toFixed(1)}s in ${tr.laps} lap${tr.laps > 1 ? "s" : ""}` : "";
+
+function storyNow(rows) {
+  if (!S.session || !rows.length) return null;
+  const cls = rows.filter(r => r.pos < 99);
+  if (S.flag === "RED") return { icon: "flag", kind: "flag", title: "Red flag", desc: "Session stopped — cars return to the pit lane." };
+  if (S.isRace && (S.flag === "SC" || S.flag === "VSC")) return {
+    icon: "flag", kind: "flag", title: S.flag === "SC" ? "Safety car" : "Virtual safety car",
+    desc: S.flag === "SC" ? "The field bunches up behind the safety car — a cheap time to pit."
+      : "Everyone at reduced pace — a stop now costs roughly half the usual time.",
+  };
+  if (S.isRace) {
+    if (cls.length < 2) return null;
+    if (S.chequered) {
+      const p2 = cls[1];
+      return { icon: "finish", kind: "calm", title: `${tla(cls[0].n)} wins`,
+        desc: typeof p2.gap === "number" ? `${p2.gap.toFixed(1)}s ahead of ${tla(p2.n)}` : `${tla(p2.n)} second` };
+    }
+    const top = cls.slice(0, 10);
+    // the closest fight inside a second, nearest the front
+    for (let i = 1; i < top.length; i++) {
+      const r = top[i];
+      if (typeof r.interval === "number" && r.interval < 1) {
+        const ahead = top[i - 1];
+        return { icon: "trend", title: ahead.pos === 1 ? "Battle for the lead" : `Battle for P${ahead.pos}`,
+          desc: `${tla(r.n)} ${r.interval.toFixed(1)}s behind ${tla(ahead.n)}${trendTxt(intervalTrend(r.n))}` };
+      }
+    }
+    // otherwise whoever is closing fastest on the car ahead
+    let best = null;
+    for (let i = 1; i < top.length; i++) {
+      const r = top[i];
+      if (typeof r.interval !== "number" || r.interval > 6) continue;
+      const tr = intervalTrend(r.n);
+      if (tr && tr.change <= -1 && (!best || tr.change < best.tr.change)) best = { r, ahead: top[i - 1], tr };
+    }
+    if (best) return { icon: "trend", title: `${tla(best.r.n)} closing on ${tla(best.ahead.n)}`,
+      desc: `${best.r.interval.toFixed(1)}s behind for P${best.ahead.pos}${trendTxt(best.tr)}` };
+    const p2 = cls[1];
+    return { icon: "clock", kind: "calm", title: `${tla(cls[0].n)} leads`,
+      desc: typeof p2.interval === "number" ? `${tla(p2.n)} ${p2.interval.toFixed(1)}s behind${trendTxt(intervalTrend(p2.n))}` : `${tla(p2.n)} second` };
+  }
+  const qi = qualiInfo();
+  const timed = cls.filter(r => r.best != null);
+  if (qi && qi.cutN != null && timed.length > qi.cutN) {
+    const safe = rows[qi.cutN - 1], out = rows[qi.cutN];
+    const d = out.best != null && safe.best != null ? out.best - safe.best : null;
+    return { icon: "clock", title: `Q${qi.active + 1} drop zone from P${qi.cutN + 1}`,
+      desc: `${tla(safe.n)} holds the last safe place` + (d != null ? `; ${tla(out.n)} is ${d.toFixed(3)}s short` : "") };
+  }
+  if (timed.length >= 2) return { icon: "clock", kind: "calm", title: `${tla(timed[0].n)} fastest`,
+    desc: `${fmtLap(timed[0].best)} · ${tla(timed[1].n)} +${(timed[1].best - timed[0].best).toFixed(3)}s` };
+  return null;
+}
+
+function renderStory(rows) {
+  const card = $("#storyCard"), st = storyNow(rows);
+  card.style.display = st ? "" : "none";
+  if (!st) return;
+  card.classList.toggle("calm", st.kind === "calm");
+  card.classList.toggle("flag", st.kind === "flag");
+  setHTML($("#storyIco"), svgIcon(st.icon));
+  if ($("#storyTitle").textContent !== st.title) $("#storyTitle").textContent = st.title;
+  if ($("#storyDesc").textContent !== st.desc) $("#storyDesc").textContent = st.desc;
+}
+
+/* ============================== pit wall ==============================
+   The strategy view for one car: where it stands, whether it's catching the car
+   ahead (or being caught), the gap over the last ten laps, where it would come
+   out if it pitted now, and every car's tyre history. Follows the focused car;
+   with nothing focused it watches P2, where the race for the lead is read from. */
+let pwOptionsSig = "";
+
+function pitWallCar(classified) {
+  const i = classified.findIndex(r => r.n === S.focus);
+  return i >= 0 ? i : Math.min(1, classified.length - 1);
+}
+
+/* A car's interval to the car ahead at the end of each of its recent laps. */
+function lapIntervals(n, laps = 10) {
+  const ends = lapEnds(n), h = (S.intervalHist.get(n) || []).filter(x => typeof x.interval === "number");
+  if (!h.length) return [];
+  const out = [];
+  for (const [lap, t] of [...ends.entries()].sort((a, b) => a[0] - b[0]).slice(-laps)) {
+    let v = null;
+    for (const x of h) { if (x.t <= t + 2000) v = x.interval; else break; }
+    if (v != null) out.push({ lap, v });
+  }
+  return out;
+}
+
+function pitWallChart(subject, col) {
+  const svg = $("#pwChart");
+  const pts = lapIntervals(subject);
+  const W = Math.max(240, Math.round(svg.clientWidth || 400)), H = 112, padL = 30, padR = 8, padT = 8, padB = 18;
+  if (pts.length < 2) {
+    setHTML(svg, `<text x="${W / 2}" y="${H / 2}" fill="#8a93a3" font-size="12" text-anchor="middle">Gap history builds up over the next few laps</text>`);
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    return null;
+  }
+  const vmax = Math.max(3, ...pts.map(p => p.v)) * 1.12;
+  const lo = pts[0].lap, hi = pts[pts.length - 1].lap;
+  const X = lap => padL + (W - padL - padR) * (lap - lo) / Math.max(1, hi - lo);
+  const Y = v => padT + (H - padT - padB) * (1 - Math.min(v, vmax) / vmax);
+  const step = vmax > 24 ? 10 : vmax > 10 ? 5 : vmax > 4 ? 2 : 1;
+  let g = `<rect x="${padL}" y="${Y(1)}" width="${W - padL - padR}" height="${Y(0) - Y(1)}" fill="#ffb547" fill-opacity="0.09"/>`;
+  for (let v = 0; v <= vmax; v += step) {
+    g += `<line x1="${padL}" x2="${W - padR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(255,255,255,0.07)"/>
+      <text x="${padL - 6}" y="${Y(v) + 3.5}" fill="#8a93a3" font-size="10" text-anchor="end">${v}s</text>`;
+  }
+  g += `<text x="${W - padR - 4}" y="${Y(0) - 4}" fill="#ffb547" font-size="10" text-anchor="end">Overtake Mode &lt;1s</text>`;
+  g += `<text x="${padL}" y="${H - 4}" fill="#8a93a3" font-size="10">L${lo}</text><text x="${W - padR}" y="${H - 4}" fill="#8a93a3" font-size="10" text-anchor="end">L${hi}</text>`;
+  const line = pts.map(p => `${X(p.lap).toFixed(1)},${Y(p.v).toFixed(1)}`).join(" ");
+  const last = pts[pts.length - 1];
+  g += `<polyline points="${line}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${X(last.lap).toFixed(1)}" cy="${Y(last.v).toFixed(1)}" r="4" fill="${col}" stroke="#12151c" stroke-width="2"/>`;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  setHTML(svg, g);
+  return last.v - pts[0].v;
+}
+
+/* Where a car would come out if it pitted at the end of this lap: its gap to the
+   leader plus the pit loss, placed among everyone else's gaps (lapped cars,
+   which have no gap in seconds, are left out). */
+function pitRejoin(me, classified) {
+  const gapOf = r => r.pos === 1 ? 0 : (typeof r.gap === "number" ? r.gap : null);
+  const mine = gapOf(me);
+  if (mine == null) return null;
+  const at = mine + PIT_LOSS;
+  const others = classified.filter(r => r.n !== me.n && gapOf(r) != null).map(r => ({ r, g: gapOf(r) })).sort((a, b) => a.g - b.g);
+  const ahead = others.filter(o => o.g <= at), behind = others.filter(o => o.g > at);
+  return { pos: ahead.length + 1, ahead: ahead[ahead.length - 1] || null, behind: behind[0] || null, at };
+}
+
+function renderPitWall(rows) {
+  const classified = rows.filter(r => r.pos < 99);
+  const show = S.isRace && !S.chequered && classified.length >= 2 && S.maxLap >= 2;
+  $("#pwBody").style.display = show ? "" : "none";
+  $("#pwEmpty").style.display = show ? "none" : "";
+  $("#pitCard .pw-pick").style.visibility = show ? "" : "hidden";
+  const why = !S.isRace ? "The pit wall is for races — there's no pit strategy to read in this session."
+    : S.chequered ? "The race is over — the pit wall closes at the chequered flag."
+    : "The pit wall opens a couple of laps into the race.";
+  if ($("#pwEmpty").textContent !== why) $("#pwEmpty").textContent = why;
+  if (!show) return;
+
+  const i = pitWallCar(classified), me = classified[i];
+  const ahead = classified[i - 1] || null, behind = classified[i + 1] || null;
+
+  // car picker: rebuilt only when the order changes, never while it's open
+  const sel = $("#pwCar");
+  const sig = classified.map(r => `${r.pos}:${r.n}`).join(",");
+  if (sig !== pwOptionsSig && document.activeElement !== sel) {
+    pwOptionsSig = sig;
+    sel.innerHTML = classified.map(r => `<option value="${r.n}">P${r.pos} ${esc(tla(r.n))}</option>`).join("");
+  }
+  if (document.activeElement !== sel && sel.value !== String(me.n)) sel.value = String(me.n);
+
+  // the three numbers that matter
+  const rival = ahead || behind;
+  const pMe = avgRecentPace(me.n), pRival = rival ? avgRecentPace(rival.n) : null;
+  const dPace = pMe != null && pRival != null ? pMe - pRival : null;     // < 0: me faster
+  const kpis = [];
+  kpis.push({ k: "Position", v: `P${me.pos}`,
+    s: ahead ? `${fmtGap(me.interval)} to ${tla(ahead.n)}` : behind ? `${fmtGap(behind.interval).replace("+", "")} over ${tla(behind.n)}` : "" });
+  kpis.push({ k: "Pace Δ", v: dPace == null ? "—" : `${dPace < 0 ? "−" : "+"}${Math.abs(dPace).toFixed(2)}`,
+    col: dPace == null ? "" : dPace < -0.05 ? "var(--good)" : dPace > 0.05 ? "var(--bad)" : "",
+    s: rival ? `s/lap vs ${tla(rival.n)}` : "" });
+  let catchK = ahead ? "Catch" : "Threat", catchV = "—", catchS = "";
+  const lapsLeft = S.totalLaps ? S.totalLaps - S.maxLap : Infinity;
+  if (ahead) {
+    const gap = typeof me.interval === "number" ? me.interval : null;
+    if (gap != null && gap < 1) { catchV = "Now"; catchS = "in Overtake Mode range"; }
+    else if (gap != null && dPace != null && dPace < -0.02) {
+      const laps = Math.ceil((gap - 1) / -dPace);
+      if (laps <= lapsLeft) { catchV = `L${S.maxLap + laps}`; catchS = "in range at this rate"; }
+      else catchS = "not before the flag";
+    } else catchS = dPace == null ? "too early to tell" : "not closing";
+  } else if (behind) {
+    const gap = typeof behind.interval === "number" ? behind.interval : null;
+    if (gap != null && gap < 1) { catchV = "Now"; catchS = `${tla(behind.n)} in range`; }
+    else if (gap != null && dPace != null && dPace > 0.02) {
+      const laps = Math.ceil((gap - 1) / dPace);
+      if (laps <= lapsLeft) { catchV = `L${S.maxLap + laps}`; catchS = `${tla(behind.n)} in range then`; }
+      else catchS = "lead safe to the flag";
+    } else catchS = dPace == null ? "too early to tell" : "lead holding";
+  }
+  kpis.push({ k: catchK, v: catchV, s: catchS, col: catchV !== "—" ? "var(--accent)" : "" });
+  setHTML($("#pwKpis"), kpis.map(x => `<div class="kpi"${x.k === "Pace Δ" ? ' title="Average of the last three timed laps"' : ""}><div class="k">${x.k}</div>
+    <div class="v"${x.col ? ` style="color:${x.col}"` : ""}>${esc(x.v)}</div><div class="s">${esc(x.s)}</div></div>`).join(""));
+
+  // gap to the car ahead (the leader watches the car behind instead)
+  const subject = ahead ? me.n : behind?.n;
+  const subjCol = driverColour(S.drivers.get(ahead ? me.n : behind.n) || {});
+  const title = ahead ? `${tla(me.n)} to ${tla(ahead.n)} · last 10 laps` : `${tla(behind.n)} to ${tla(me.n)} · last 10 laps`;
+  if ($("#pwChartTitle").textContent !== title) $("#pwChartTitle").textContent = title;
+  const moved = subject != null ? pitWallChart(subject, subjCol) : null;
+  const mv = moved == null || Math.abs(moved) < 0.05 ? "" : `${moved < 0 ? "−" : "+"}${Math.abs(moved).toFixed(1)}s`;
+  if ($("#pwChartDelta").textContent !== mv) $("#pwChartDelta").textContent = mv;
+
+  // pit now?
+  const rj = pitRejoin(me, classified);
+  const w = pitWindow(me.n), deg = degradation(me.n), t = tyreInfo(me.n);
+  const notes = [`pit loss ~${PIT_LOSS}s (model)`];
+  if (t.age != null) notes.push(`${t.compound ? t.compound.toLowerCase() : "tyres"} ${t.age} laps old`);
+  if (deg != null) notes.push(`deg ${deg >= 0 ? "+" : ""}${deg.toFixed(2)}s/lap`);
+  if (w) notes.push(w.overdue ? "past its pit window" : w.inWindow ? "pit window open" : `window L${w.open}–L${w.close}`);
+  const move = !rj ? `<span>No reliable gap to place ${esc(tla(me.n))} after a stop.</span>`
+    : `<span class="pw-pos">P${me.pos}</span>
+       <svg class="ico" style="width:16px;height:16px;color:var(--muted)" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M14 7l5 5-5 5"/></svg>
+       <span class="pw-pos to">P${rj.pos}</span>
+       <span>${rj.ahead ? `${(rj.at - rj.ahead.g).toFixed(1)}s behind ${esc(tla(rj.ahead.r.n))}` : "still leading"}${rj.behind ? `, ${(rj.behind.g - rj.at).toFixed(1)}s ahead of ${esc(tla(rj.behind.r.n))}` : ""}</span>`;
+  setHTML($("#pwPit"), `<div class="sub">${svgIcon("clock")}<span>If ${esc(tla(me.n))} pits this lap</span></div>
+    <div class="pw-move">${move}</div><div class="pw-note">${esc(notes.join(" · "))}</div>`);
+
+  // every car's stints across the race distance
+  const total = Math.max(S.totalLaps || 0, S.maxLap + 1);
+  const pct = v => (100 * v / total).toFixed(2) + "%";
+  const lapsTxt = `L1–L${total}`;
+  if ($("#pwStintLaps").textContent !== lapsTxt) $("#pwStintLaps").textContent = lapsTxt;
+  const letter = c => ({ SOFT: "S", MEDIUM: "M", HARD: "H", INTERMEDIATE: "I", WET: "W" }[c] || "U");
+  setHTML($("#pwStints"), classified.map(r => {
+    const sts = (S.stints.get(r.n) || []).slice().sort((a, b) => (a.lap_start || 0) - (b.lap_start || 0));
+    const bars = sts.map((st, k) => {
+      const a = (st.lap_start || 1) - 1;
+      const next = sts[k + 1];
+      const b = Math.min(S.maxLap, next ? next.lap_start - 1 : (S.maxLapOf(r.n) || S.maxLap));
+      return b > a ? `<i class="c-${letter(st.compound)}" style="left:${pct(a)};width:${pct(b - a)}" title="${esc(st.compound || "unknown")} L${a + 1}–L${b}"></i>` : "";
+    }).join("");
+    const g = r.pos === 1 ? "—" : typeof r.gap === "number" ? "+" + r.gap.toFixed(1) : esc(fmtGap(r.gap));
+    return `<div class="stint-row${r.n === me.n ? " sel" : ""}" data-n="${r.n}">
+      <span class="p">${r.pos}</span><span class="n" style="color:${r.n === me.n ? "var(--accent)" : "inherit"}">${esc(tla(r.n))}</span>
+      <span class="stint-track">${bars}<b style="left:${pct(S.maxLap)}"></b></span><span class="g">${g}</span></div>`;
+  }).join(""));
+}
+
+$("#pwCar").addEventListener("change", e => { S.focus = parseInt(e.target.value, 10); render(); });
+$("#pwStints").addEventListener("click", e => {
+  const row = e.target.closest(".stint-row[data-n]");
+  if (row) { S.focus = parseInt(row.dataset.n, 10); render(); }
 });
 
 /* Trend detectors — run periodically over interval history. */
@@ -2891,6 +3404,63 @@ $("#btnSaveSettings").addEventListener("click", () => {
 });
 
 window.addEventListener("resize", () => { renderTrace(); renderRibbon(ribbon.rows); });
+// canvas labels use the condensed face: repaint once it has loaded
+document.fonts?.ready.then(() => { trace.sig = null; render(); });
+
+/* ============================== tabs ==============================
+   Five views — Timing, Track, Strategy, Radio, Claude. On a phone they're a
+   bottom tab bar and one view shows at a time; on a wide screen the Timing view
+   also carries the Claude feed and team radio beside the tower. A card lists
+   the views it belongs to in data-tabs ("wide" = also on wide Timing). */
+const TABS = ["timing", "track", "strategy", "radio", "claude"];
+const wideMQ = matchMedia("(min-width: 1100px)");
+let tab = (() => { try { const t = localStorage.getItem("apex.tab"); return TABS.includes(t) ? t : "timing"; } catch { return "timing"; } })();
+
+function applyTab() {
+  document.body.dataset.tab = tab;
+  const wide = wideMQ.matches;
+  for (const el of document.querySelectorAll("[data-tabs]")) {
+    const ts = el.dataset.tabs.split(" ");
+    el.classList.toggle("off", !(ts.includes(tab) || (wide && tab === "timing" && ts.includes("wide"))));
+  }
+  for (const b of document.querySelectorAll("#tabs [data-tab]")) {
+    const on = b.dataset.tab === tab;
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+}
+function setTab(t) {
+  if (!TABS.includes(t)) return;
+  const changed = t !== tab;
+  tab = t;
+  try { localStorage.setItem("apex.tab", t); } catch {}
+  applyTab();
+  render();                                 // canvases size themselves once visible
+  if (changed && window.scrollY > 0) window.scrollTo({ top: 0 });
+}
+$("#tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) setTab(b.dataset.tab); });
+$("#tabs").addEventListener("keydown", e => {
+  const dir = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+  if (!dir) return;
+  const next = TABS[(TABS.indexOf(tab) + dir + TABS.length) % TABS.length];
+  setTab(next);
+  document.querySelector(`#tabs [data-tab="${next}"]`).focus();
+});
+wideMQ.addEventListener("change", () => { applyTab(); render(); });
+applyTab();
+
+/* Session picker: inline on wide screens, a drop-down from the session chip on phones. */
+function closePicker() { $("#hdr").classList.remove("picking"); $("#btnSession").setAttribute("aria-expanded", "false"); }
+$("#btnSession").addEventListener("click", () => {
+  const open = !$("#hdr").classList.contains("picking");
+  $("#hdr").classList.toggle("picking", open);
+  $("#btnSession").setAttribute("aria-expanded", String(open));
+});
+$("#btnLatest").addEventListener("click", closePicker);
+$("#btnDemo").addEventListener("click", closePicker);
+$("#selSession").addEventListener("change", closePicker);
+document.addEventListener("keydown", e => { if (e.key === "Escape") closePicker(); });
+document.addEventListener("click", e => { if (!e.target.closest("#hdr")) closePicker(); });
 
 /* clock + freshness chips tick every second during live running */
 setInterval(() => {

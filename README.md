@@ -8,10 +8,10 @@ The smartest way to watch Formula 1.
 *Add to Home screen* installs it as an app.
 
 **[`web/`](web/) contains the Project Apex web app, a working zero-build MVP** that does the
-thing today: real F1 timing (gaps, intervals, tyres, pits) from the
+thing today: real F1 timing in a broadcast-style tower (gaps, intervals, tyres, pits) from the
 [OpenF1 API](https://openf1.org), an unwrapped-lap view of every car on track, a gap ladder,
 the classic race trace, live weather,
-playable team-radio clips, a live strategy model (tyre degradation, pit windows,
+playable team-radio clips, a pit-wall strategy view and live strategy model (tyre degradation, pit windows,
 undercut reads), qualifying mode with drop-zone cutoffs, head-to-head driver
 comparison, real-time push over MQTT (the CORS-proof live channel), an automatic
 race-intelligence feed, click-to-follow driver highlighting, replay of any session

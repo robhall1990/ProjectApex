@@ -3,10 +3,11 @@
 **Live now: <https://robhall1990.github.io/ProjectApex/>** — open it on your phone,
 Chrome menu → *Add to Home screen* installs it like a native app.
 
-One self-contained web page: **`index.html`**. No build step, no install, no Android Studio.
+One self-contained web page: **`index.html`** (plus its bundled timing font in `fonts/`).
+No build step, no install, no Android Studio.
 Open it on Windows, your phone, anywhere with a browser.
 
-It shows live/replayed F1 timing — proper gaps, intervals, tyres, pit stops, a gap ladder,
+It shows live/replayed F1 timing in a broadcast-style tower — proper gaps, intervals, tyres, pit stops, a pit-wall strategy view, a gap ladder,
 the classic race trace — plus a rule-based **Race Intelligence** feed (battles, undercut/tyre-offset
 threats, tyre cliffs, flags) and optional **Claude-powered strategic insights**.
 
@@ -32,17 +33,32 @@ fully offline).
 
 ## What you get
 
+The app is five views. On a phone they're a bottom tab bar — **Timing · Track ·
+Strategy · Radio · Claude** — and the session picker hides behind the session name in
+the header. On a wide screen the tabs sit under the header and the Timing view also
+carries the Claude feed and team radio beside the tower.
+
+| View | Panels |
+|---|---|
+| **Timing** | Unwrapped lap, the story right now, timing tower (+ Claude feed and radio on wide screens) |
+| **Track** | Unwrapped lap, track gaps (wide screens), race trace, head to head |
+| **Strategy** | Pit wall, pit windows |
+| **Radio** | Team radio |
+| **Claude** | Race intelligence feed and ✦ Ask Claude |
+
 | Panel | What it shows |
 |---|---|
-| **Timing board** | Position (with ▲▼ places gained/lost), gap to leader, interval, last lap (purple = session best, green = personal best), tyre compound + age, pit count. In practice/quali: best lap + delta ordering. Click any driver to follow them across every panel. |
+| **Timing tower** | Broadcast-style: position (with ▲▼ places gained/lost), team colour, interval (amber inside a second — Overtake Mode range) and gap to leader, last lap (purple = session best, green = personal best), round tyre badge + age, pit count. On a phone an *Interval / To leader* toggle picks which gap shows. In practice/quali: best lap + delta ordering. Tap any driver to follow them across every view. |
+| **The story right now** | One line saying what matters this moment: a safety car or red flag, the closest fight near the front (with how the gap has moved over the last few laps), whoever is closing fastest, or who leads. In qualifying, the drop zone; in practice, the fastest time; after the flag, the winner. |
+| **Pit wall** | One car's strategy at a glance (follows your focused driver, else P2): position, pace difference to the car ahead over the last three laps, the lap they'd reach Overtake Mode range at that rate (or, for the leader, when the car behind would); the gap over the last ten laps with the <1s zone marked; where they'd rejoin if they pitted this lap; and every car's tyre stints across the race. |
 | **Unwrapped lap** | The lap laid flat, start/finish at both ends, with every car where it is right now — placed from timing (the leader's time since the line, everyone else their gap behind), so it works without GPS data. Cars glide between updates; lapped cars show hollow. Tap a car to follow it. |
-| **Track gaps** | The field laid out on a strip where distance = time gap (√ scale so battles stay readable). |
+| **Track gaps** | The field laid out on a strip where distance = time gap (√ scale so battles stay readable). Wide screens only — on a phone the unwrapped lap does this job. |
 | **Weather** | Track/air temperature and rain in the header, straight from the circuit. |
-| **Strategy** | Live pit-stop model: observed tyre degradation (s/lap), projected pit windows, and undercut reads — "NOR jumps VER in ~2 laps if he pits now". |
+| **Pit windows** | Live pit-stop model: observed tyre degradation (s/lap), projected pit windows, and undercut reads — "NOR jumps VER in ~2 laps if he pits now". |
 | **Qualifying mode** | Q1/Q2/Q3 detection, per-segment ordering, the drop zone highlighted with each driver's gap to the cutoff. |
 | **Head to head** | Pick any two drivers (auto-follows your focused driver): gap-over-time chart, tyre/pit comparison, last-five-laps delta table. |
 | **Race intelligence** | Auto-detected battles, drivers closing in, tyre-offset threats, tyre cliffs, pit stops, overtakes, safety cars and flags. |
-| **Team radio 📻** | Every radio clip OpenF1 publishes, playable in place and tagged with driver + lap — hear the calls the broadcast never plays. Click a driver on the timing board to spotlight their messages. |
+| **Team radio** | Every radio clip OpenF1 publishes, playable in place and tagged with driver + lap — hear the calls the broadcast never plays. Click a driver on the timing board to spotlight their messages. |
 | **✦ Ask Claude** | Sends the current timing snapshot to Claude for a strategist's read — responses stream in live as Claude writes. Every intelligence-feed event has a ✦ button: *explain this* in plain language. When the chequered flag drops on a live/demo race, Claude writes an automatic race report. Needs your own Anthropic API key (Settings ⚙︎). |
 | **Race trace** | Every driver's gap to the leader's average pace, lap by lap — the chart that shows the *whole* race shape. Built from line-crossing times, so it starts from whichever lap you joined on and copes with OpenF1's missing lap-1 times. Hover for per-lap gaps. |
 | **Replay** | Any completed session back to 2023: scrub, play at 1×–120×. Great for testing before a race weekend. |

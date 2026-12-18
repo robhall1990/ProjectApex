@@ -24,6 +24,8 @@ const SHOT = process.env.SHOT_DIR || mkdtempSync(join(tmpdir(), "apex-verify-"))
 const failures = [];
 const pageErrors = [];
 const mock = async path => (await fetch(BASE + path)).json();   // mock broker state + failure injection
+let page;
+const tab = async name => { await page.click(`#tabs [data-tab="${name}"]`); await page.waitForTimeout(250); };
 const check = (name, cond, detail = "") => {
   console.log(`${cond ? "  ok " : "FAIL "} ${name}${detail ? ` — ${detail}` : ""}`);
   if (!cond) failures.push(name);
@@ -43,7 +45,7 @@ const browser = await chromium.launch({
 });
 
 try {
-  const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
   page.on("console", m => { if (m.type() === "error") pageErrors.push("console: " + m.text()); });
   page.on("pageerror", e => pageErrors.push("pageerror: " + e.message));
 
@@ -79,9 +81,18 @@ try {
   check("replay: mode chip = REPLAY", (await page.textContent("#chipMode")).trim() === "REPLAY");
   check("replay: 6 drivers on the board", await page.locator("#board tbody tr").count() === 6);
   check("replay: replay bar shown", await page.isVisible("#replaybar"));
+  check("tabs: Timing is the default view", await page.getAttribute('#tabs [data-tab="timing"]', "aria-selected") === "true"
+    && await page.isVisible("#boardCard") && !(await page.isVisible("#traceCard")));
+  check("story: finished race names the winner", /wins/.test(await page.textContent("#storyTitle")), await page.textContent("#storyTitle"));
+  await tab("track");
   check("replay: race trace shown", await page.isVisible("#traceCard"));
   check("replay: gap ladder shown", await page.isVisible("#ladderCard"));
+  check("tabs: Track hides the tower", !(await page.isVisible("#boardCard")));
+  check("tabs: story line stays on Timing", !(await page.isVisible("#storyCard")));
   check("ribbon: hidden after the chequered flag", !(await page.isVisible("#ribbonCard")));
+  await tab("strategy");
+  check("pit wall: closed after the flag", /chequered/.test(await page.textContent("#pwEmpty")) && !(await page.isVisible("#pwBody")));
+  await tab("timing");
   const wx = await page.isVisible("#chipWx") ? await page.textContent("#chipWx") : "";
   check("replay: weather chip populated", /trk/.test(wx), wx.trim());
 
@@ -103,6 +114,7 @@ try {
   await page.locator("#board tbody tr").nth(1).click();
 
   /* head to head: default pair, chart, lap table, manual pick */
+  await tab("track");
   check("h2h: card visible", await page.isVisible("#h2hCard"));
   const pairA = await page.inputValue("#h2hA"), pairB = await page.inputValue("#h2hB");
   check("h2h: default pair populated", pairA !== "" && pairB !== "" && pairA !== pairB, `${pairA} vs ${pairB}`);
@@ -118,6 +130,7 @@ try {
   await page.waitForTimeout(300);
   check("h2h: manual pick sticks", await page.inputValue("#h2hB") !== pairB);
 
+  await tab("timing");
   /* rendering: nothing rebuilt when nothing changed; rows updated in place when it did */
   const churn = await page.evaluate(async () => {
     const tbody = document.querySelector("#board tbody");
@@ -175,14 +188,40 @@ try {
   });
   check("replay: no lap time shown before the lap ends", leaks === 0, `${leaks} early`);
 
+  /* the story right now: one line under the ribbon */
+  const story = (await page.textContent("#storyTitle")) + " — " + (await page.textContent("#storyDesc"));
+  check("story: mid-race headline shown", await page.isVisible("#storyCard") && /Battle|closing|leads/.test(story), story);
+
+  /* tower: round tyre badges, interval highlighted inside a second */
+  check("tower: round tyre badge per car", await page.locator("#board tbody .tyre").count() === 6);
+  check("tower: field count shown", (await page.textContent("#fieldCount")).trim() === "6 cars");
+
   /* strategy panel appears mid-race (hidden after the chequered flag) */
+  await tab("strategy");
   check("strategy: card visible mid-race", await page.isVisible("#stratCard"));
+
+  /* pit wall: one car's numbers, gap chart, pit-now rejoin, every car's stints */
+  check("pit wall: shown mid-race", await page.isVisible("#pwBody"));
+  check("pit wall: three numbers", await page.locator("#pwKpis .kpi").count() === 3);
+  check("pit wall: watches P2 by default", (await page.locator("#pwCar option:checked").textContent()).startsWith("P2"));
+  const rejoin = (await page.textContent("#pwPit")).replace(/\s+/g, " ");
+  check("pit wall: pit-now rejoin projected", /P2 P\d+/.test(rejoin) && /pit loss/.test(rejoin), rejoin.slice(0, 90));
+  check("pit wall: a stint bar row per car", await page.locator("#pwStints .stint-row").count() === 6);
+  check("pit wall: stint bars drawn", await page.locator("#pwStints .stint-track i").count() >= 6);
+  check("pit wall: gap chart drawn", await page.locator("#pwChart polyline").count() === 1);
+  await page.selectOption("#pwCar", { index: 3 });
+  await page.waitForTimeout(250);
+  const picked = await page.evaluate(() => ({ focus: S.focus, sel: document.querySelector("#pwCar").value, row: document.querySelector("#pwStints .stint-row.sel")?.dataset.n }));
+  check("pit wall: picking a car focuses it everywhere", String(picked.focus) === picked.sel && picked.row === picked.sel, JSON.stringify(picked));
+  await page.screenshot({ path: `${SHOT}/pitwall.png`, fullPage: true });
+  await page.evaluate(() => { S.focus = null; render(); });
   check("strategy: one row per driver", await page.locator("#strat tbody tr").count() === 6);
   const stratRow = await page.locator("#strat tbody tr").first().innerText();
   check("strategy: pit window projected", /L\d+–L\d+|open now|overdue/.test(stratRow), stratRow.replace(/\s+/g, " "));
   await page.screenshot({ path: `${SHOT}/replay.png`, fullPage: true });
 
   /* trace tooltip */
+  await tab("track");
   await page.locator("#trace").scrollIntoViewIfNeeded();
   const box = await page.locator("#trace").boundingBox();
   await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5);
@@ -199,6 +238,7 @@ try {
   check("config: velocity.* key migrated to apex.*",
     await page.evaluate(() => localStorage.getItem("apex.model")) === "claude-test-model");
 
+  await tab("claude");
   await page.click("#btnAsk");
   await page.waitForTimeout(1200);
   const aiCards = await page.locator("#aiFeed .ai-card").count();
@@ -269,6 +309,7 @@ try {
   await page.evaluate(() => localStorage.setItem("apex.model", "claude-opus-4-8"));
 
   /* ---- 1b. qualifying: segment inference, drop zone, cutoff gaps ---- */
+  await tab("timing");
   await page.goto(`${BASE}/index.html?api=${BASE}/v1&session=77003`);
   await page.waitForTimeout(2500);
   check("config: saved Opus 4.8 upgraded to Opus 5.5",
@@ -282,6 +323,8 @@ try {
   check("quali: drop-zone rows highlighted", await page.locator("#board tbody tr.drop").count() === 4);
   const cutCells = await page.locator("#board .cut-out").count();
   check("quali: cutoff deltas shown", cutCells >= 2, `${cutCells} cells`);
+  const qStory = await page.textContent("#storyTitle");
+  check("story: qualifying names the drop zone", /Q2 drop zone from P\d+/.test(qStory), qStory);
   const qBrief = await page.evaluate(() => buildBrief());
   check("quali: brief carries segment + cutoff", qBrief.includes("Qualifying segment") && qBrief.includes("OUT"));
   await page.screenshot({ path: `${SHOT}/quali.png`, fullPage: true });
@@ -381,11 +424,13 @@ try {
   // the mock broker's race is ~10 laps old when we join: laps 1–9 never arrive
   await page.waitForFunction(() => trace.data && trace.data.series.length >= 2, null, { timeout: 30000 }).catch(() => {});
   const midTrace = await page.evaluate(() => ({ min: trace.data?.lapMin, max: trace.data?.lapMax, n: trace.data?.series.length }));
+  await tab("track");
   check("trace: draws from a mid-race join", midTrace.n >= 2 && midTrace.min >= 9 && await page.isVisible("#traceCard"),
     `${midTrace.n} series, laps ${midTrace.min}–${midTrace.max}`);
   check("ribbon: live push places the whole field", await page.evaluate(() => ribbon.layout.length) === 6);
   await page.screenshot({ path: `${SHOT}/push-midrace.png`, fullPage: true });
 
+  await tab("timing");
   /* ---- 2. demo mode (full synthetic pipeline) ---- */
   await page.click("#btnDemo");
   await page.waitForTimeout(20000);
@@ -459,11 +504,36 @@ try {
   await page.click("#btnCloseSettings");
 
   /* ---- 4. mobile layout sanity ---- */
-  await page.setViewportSize({ width: 400, height: 800 });
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(800);
   const hScroll = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2);
   check("mobile: no horizontal overflow", !hScroll);
+  const bar = await page.locator("#tabs").boundingBox();
+  check("mobile: tab bar pinned to the bottom", !!bar && Math.abs(bar.y + bar.height - 844) < 2 && bar.width >= 389, JSON.stringify(bar));
+  check("mobile: Claude feed lives on its own tab", !(await page.isVisible("#aiCard")));
+  check("mobile: session picker tucked away", !(await page.isVisible("#selMeeting")));
+  await page.click("#btnSession");
+  check("mobile: session chip opens the picker", await page.isVisible("#selMeeting"));
+  await page.keyboard.press("Escape");
+  check("mobile: Escape closes the picker", !(await page.isVisible("#selMeeting")));
+  check("mobile: tower shows interval, not gap", await page.isVisible("#board thead .c-int") && !(await page.isVisible("#board thead .c-gap")));
+  await page.click('#gapMode [data-v="gap"]');
+  await page.waitForTimeout(200);
+  check("mobile: toggle swaps to gap to leader", await page.isVisible("#board thead .c-gap") && !(await page.isVisible("#board thead .c-int")));
+  await page.click('#gapMode [data-v="int"]');
+  const towerFits = await page.evaluate(() => { const w = document.querySelector("#boardCard .tbl-wrap"); return w.scrollWidth <= w.clientWidth + 1; });
+  check("mobile: 22-car tower fits without sideways scroll", towerFits);
   await page.screenshot({ path: `${SHOT}/mobile.png` });
+  for (const w of [390, 360]) {
+    await page.setViewportSize({ width: w, height: 800 });
+    await page.waitForTimeout(300);
+    const gear = await page.locator("#btnSettings").boundingBox();
+    check(`mobile: header fits at ${w}px`, !!gear && gear.x + gear.width <= w, JSON.stringify(gear));
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await tab("strategy");
+  await page.screenshot({ path: `${SHOT}/mobile-strategy.png`, fullPage: true });
+  await tab("timing");
 
   // the wrong-password sign-in test deliberately provokes one 401 — expected, not a bug
   const realErrors = pageErrors.filter(e => !/401 \(Unauthorized\)/.test(e));
