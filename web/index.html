@@ -147,7 +147,7 @@
   .radio-row .when { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; font-family: var(--mono); }
   .radio-row .radio-text { color: var(--ink2); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .radio-play { width: 26px; height: 26px; flex: none; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; font-size: 11px; line-height: 1; }
-  .radio-play:hover { border-color: var(--red); }
+  .radio-play:hover { border-color: var(--accent); }
   .radio-more { color: var(--muted); font-size: 11px; text-align: center; padding-top: 2px; }
 
   /* Qualifying */
@@ -361,9 +361,9 @@
   <div class="field">
     <label for="inModel">Claude model</label>
     <select id="inModel">
-      <option value="claude-opus-4-8">Claude Opus 4.8 (best)</option>
-      <option value="claude-sonnet-5">Claude Sonnet 5</option>
-      <option value="claude-haiku-4-5">Claude Haiku 4.5 (cheapest)</option>
+      <option value="claude-opus-5-5">Claude Opus 5.5 (best)</option>
+      <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
+      <option value="claude-haiku-5-5">Claude Haiku 5.5 (cheapest)</option>
     </select>
   </div>
   <div class="field row">
@@ -424,10 +424,18 @@ for (const k of ["of1Token", "anthropicKey", "model", "autoAI", "pollSec"]) {
   const old = localStorage.getItem("velocity." + k);
   if (old != null && localStorage.getItem("apex." + k) == null) localStorage.setItem("apex." + k, old);
 }
+// Settings saved before the 2026 model lineup point at the previous generation;
+// move each to its successor in the same tier (the old IDs still work, but the
+// picker no longer lists them, so the saved choice would silently not show).
+const MODEL_SUCCESSORS = { "claude-opus-4-8": "claude-opus-5-5", "claude-sonnet-5": "claude-sonnet-5-5", "claude-haiku-4-5": "claude-haiku-5-5" };
+{
+  const saved = localStorage.getItem("apex.model");
+  if (MODEL_SUCCESSORS[saved]) localStorage.setItem("apex.model", MODEL_SUCCESSORS[saved]);
+}
 const cfg = {
   get anthropicKey()  { return localStorage.getItem("apex.anthropicKey") || ""; },
   set anthropicKey(v) { localStorage.setItem("apex.anthropicKey", v); },
-  get model()         { return localStorage.getItem("apex.model") || "claude-opus-4-8"; },
+  get model()         { return localStorage.getItem("apex.model") || "claude-opus-5-5"; },
   set model(v)        { localStorage.setItem("apex.model", v); },
   get autoAI()        { return localStorage.getItem("apex.autoAI") === "1"; },
   set autoAI(v)       { localStorage.setItem("apex.autoAI", v ? "1" : "0"); },
@@ -646,15 +654,38 @@ function num(v) { return (typeof v === "number" && isFinite(v)) ? v : null; }
 
 /* Known grid, keyed by car number — a fallback for identity (TLA, team, colour)
    when no /drivers metadata is available. MQTT streams only what *changes*, and
-   driver entries don't, so during a live push session they may never arrive. */
+   driver entries don't, so during a live push session they may never arrive.
+   Layered: the grid OpenF1 last sent (apex.gridCache) over the built-in table. */
 let KNOWN_DRIVERS = null;
 function knownDriver(n) {
   if (!KNOWN_DRIVERS) {
     KNOWN_DRIVERS = new Map();
     for (const [num, tla_, name, team, colour] of DEMO_GRID)
       KNOWN_DRIVERS.set(num, { driver_number: num, name_acronym: tla_, full_name: name, team_name: team, team_colour: colour });
+    for (const d of readGridCache()?.drivers || []) KNOWN_DRIVERS.set(d.driver_number, d);
   }
   return KNOWN_DRIVERS.get(n) || null;
+}
+
+function readGridCache() {
+  try { return JSON.parse(localStorage.getItem("apex.gridCache") || "null"); } catch { return null; }
+}
+
+/* Remember the newest driver list OpenF1 has sent, so identities stay right as
+   the grid changes between seasons (numbers move: #1 is the reigning champion).
+   Called whenever /drivers arrives over REST — replays included — but a replay
+   of an older session never overwrites a newer grid. */
+function rememberGrid(drivers, ses) {
+  if (!Array.isArray(drivers) || drivers.length < 2) return;
+  const when = Date.parse(ses?.date_start) || 0;
+  const prev = readGridCache();
+  if (prev && (prev.when || 0) > when) return;
+  const slim = drivers.filter(d => d && d.driver_number != null).map(d => ({
+    driver_number: d.driver_number, name_acronym: d.name_acronym, full_name: d.full_name,
+    team_name: d.team_name, team_colour: d.team_colour,
+  }));
+  try { localStorage.setItem("apex.gridCache", JSON.stringify({ when, drivers: slim })); } catch {}
+  KNOWN_DRIVERS = null;   // rebuild the lookup on next use
 }
 
 /* The field is whatever the data says it is: any row with a driver_number means
@@ -809,11 +840,32 @@ function lastLapOf(n) {
   return best;
 }
 
+/* Race layout or best-lap layout? OpenF1's session_type is authoritative: the
+   Sprint is "Race", while Sprint Qualifying (Sprint Shootout in 2023) is
+   "Qualifying" — matching "Sprint" in the name would wrongly make it a race.
+   The name is only a fallback for rows that lack a type (e.g. some push data). */
+function isRaceSession(s) {
+  if (!s) return false;
+  if (s.session_type) return s.session_type === "Race";
+  const name = s.session_name || "";
+  return /race|sprint/i.test(name) && !/quali|shootout/i.test(name);
+}
+
+/* Elimination cutoff for qualifying segment `active` (0 = Q1, 1 = Q2, 2 = Q3).
+   Real fields drop an equal number in Q1 and Q2 and leave 10 for Q3, so 20 cars
+   lose 5 per segment (cut P15) and 2026's 22 cars lose 6 (cut P16). Tiny fields
+   (the test mock) drop two per segment. Q3 has no cut. */
+function qualiCut(count, active) {
+  if (active >= 2) return null;
+  if (count >= 16) return active === 0 ? count - Math.round((count - 10) / 2) : 10;
+  return Math.min(count, Math.max(2, count - 2 * (active + 1)));
+}
+
 /* ---------- qualifying segments ----------
    OpenF1 has no Q1/Q2/Q3 field, but the track goes quiet for several minutes
    between segments — so cluster lap start times and call each cluster a Q. */
 function qualiInfo() {
-  if (S.isRace || !/quali/i.test(S.session?.session_name || "")) return null;
+  if (S.isRace || !/quali|shootout/i.test(S.session?.session_name || "")) return null;
   const starts = [];
   for (const m of S.laps.values()) for (const r of m.values()) {
     const t = Date.parse(r.date_start);
@@ -827,12 +879,8 @@ function qualiInfo() {
     if (t - cur.t1 > 300000 && segs.length < 3) segs.push({ t0: t, t1: t });
     else cur.t1 = Math.max(cur.t1, t);
   }
-  const count = S.drivers.size;
   const active = segs.length - 1;
-  // classic 20-car format eliminates to P15 after Q1, P10 after Q2;
-  // for small fields (mock/tests) drop the bottom two per segment
-  const cutN = count >= 16 ? (active === 0 ? 15 : 10) : Math.max(2, count - 2 * (active + 1) + (active === 2 ? 2 : 0));
-  return { segs, active, cutN: active === 2 ? null : Math.min(cutN, count) };
+  return { segs, active, cutN: qualiCut(S.drivers.size, active) };
 }
 
 function segBestOf(n, qi, idx) {
@@ -1566,7 +1614,7 @@ function runDetectors() {
     if (cur < 1.1 && h.slice(-3).every(x => x.interval < 1.4)) {
       addInsight({ icon: "⚔️", prio: 2, key: `battle-${ahead.n}-${behind.n}`, cooldown: 180,
         title: `Battle for P${ahead.pos}`,
-        desc: `${tla(behind.n)} is ${cur.toFixed(1)}s behind ${tla(ahead.n)} — DRS range.` });
+        desc: `${tla(behind.n)} is ${cur.toFixed(1)}s behind ${tla(ahead.n)} — inside a second, so Overtake Mode is live.` });
       continue;
     }
     // closing: compare against the gap ~3 laps ago
@@ -1680,6 +1728,8 @@ undercut/overcut windows opening, tyre-offset threats, battles that matter for t
 A team-radio log may be included: quoted lines are transcripts you can use directly; unquoted entries are untranscribed
 audio, but who is on the radio and when is itself a signal (radio bursts cluster around pit calls, strategy switches,
 driver complaints — read them together with the pit and tyre data).
+Current rules (2026 on): there is no DRS — a car within one second of the one ahead gets Overtake Mode (extra electrical
+power); 22 cars, so qualifying drops six in Q1 and six in Q2.
 Be specific — name drivers, gaps in seconds, tyre ages. Do not restate the running order. If the data is thin (early session), say what to watch for next.
 Output plain markdown bullets only, no preamble.`;
 
@@ -1698,8 +1748,18 @@ function makeAICard(label, model) {
   };
 }
 
-/* Streaming call to the Anthropic API — text appears as Claude writes it. */
-async function callClaude({ userText, label = "Claude", maxTokens = 800, auto = false }) {
+/* Models whose safety classifiers can decline a request, and that support
+   server-side fallback: a declined request is re-run on a fallback model inside
+   the same stream (the extra `fallback` content block isn't text, so the parser
+   below needs no changes). Haiku 5.5 has no server-side fallback. */
+const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-sonnet-5-5"]);
+
+/* Streaming call to the Anthropic API — text appears as Claude writes it.
+   Current models think adaptively before answering, and that thinking counts
+   against max_tokens, so the cap is generous (output length is set by the
+   prompt, and only tokens actually generated are billed). Effort is "low":
+   these are short live-commentary reads, where speed beats depth. */
+async function callClaude({ userText, label = "Claude", maxTokens = 16000, auto = false }) {
   if (S.aiBusy) { if (!auto) toast("Claude is already thinking…"); return; }
   if (!cfg.anthropicKey) {
     if (!auto) { $("#settings").showModal(); toast("Add your Anthropic API key to enable Claude insights"); }
@@ -1710,21 +1770,27 @@ async function callClaude({ userText, label = "Claude", maxTokens = 800, auto = 
   const btn = $("#btnAsk"); btn.disabled = true; btn.textContent = "✦ Thinking…";
   const card = makeAICard(label, cfg.model);
   try {
+    const model = cfg.model;
+    const headers = {
+      "content-type": "application/json",
+      "x-api-key": cfg.anthropicKey,
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+    };
+    const body = {
+      model,
+      max_tokens: maxTokens,
+      stream: true,
+      output_config: { effort: "low" },
+      system: AI_SYSTEM,
+      messages: [{ role: "user", content: userText }],
+    };
+    if (FALLBACK_MODELS.has(model)) {
+      headers["anthropic-beta"] = "server-side-fallback-2026-07-01";
+      body.fallbacks = "default";
+    }
     const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": cfg.anthropicKey,
-        "anthropic-version": "2023-06-01",
-        "anthropic-dangerous-direct-browser-access": "true",
-      },
-      body: JSON.stringify({
-        model: cfg.model,
-        max_tokens: maxTokens,
-        stream: true,
-        system: AI_SYSTEM,
-        messages: [{ role: "user", content: userText }],
-      }),
+      method: "POST", headers, body: JSON.stringify(body),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -1775,7 +1841,6 @@ function explainInsight(i) {
   if (!ins) return;
   return callClaude({
     label: "Claude explains",
-    maxTokens: 350,
     userText: buildBrief() +
       `\n\nExplain this specific event to a fan in 2–3 sentences — what it means, why it matters right now, and what to watch next. Plain prose, no bullets:\n[${ins.at}] ${ins.title}: ${ins.desc}`,
   });
@@ -1786,7 +1851,6 @@ function raceReport() {
   if (!S.chequered || !S.isRace) return;
   return callClaude({
     label: "Race report",
-    maxTokens: 700,
     auto: true,
     userText: buildBrief() +
       "\n\nThe race just finished. Write a short race report: the winner and how the race was won, the strategy call(s) that decided it, the best battle, and one standout drive. 4–6 punchy markdown bullets.",
@@ -1882,11 +1946,12 @@ async function loadSession(sessionKey) {
   S.session = ses;
   const sel = $("#selSession");
   if (sel.value !== String(ses.session_key) && [...sel.options].some(o => o.value === String(ses.session_key))) sel.value = String(ses.session_key);
-  S.isRace = ses.session_type === "Race" || /Race|Sprint/i.test(ses.session_name || "");
+  S.isRace = isRaceSession(ses);
   try {
     const drivers = await of("/drivers", { session_key: sessionKey });
     if (ep !== S.epoch) return;
     ingest({ drivers });
+    rememberGrid(drivers, ses);
   } catch (e) {}
   if (ep !== S.epoch) return;
 
@@ -1894,7 +1959,7 @@ async function loadSession(sessionKey) {
   const start = Date.parse(ses.date_start), end = Date.parse(ses.date_end);
   if (now < start - 10 * 60 * 1000) {
     startLive(); // harmless: returns empty until data flows
-    banner(`⏳ ${ses.session_name} at ${ses.circuit_short_name} starts ${new Date(start).toLocaleString()}. Live polling has begun — leave this open and the board fills in at lights out.`);
+    banner(`⏳ ${esc(ses.session_name)} at ${esc(ses.circuit_short_name)} starts ${esc(new Date(start).toLocaleString())}. Live polling has begun — leave this open and the board fills in at lights out.`);
   } else if (now <= end + 30 * 60 * 1000) {
     startLive();
   } else {
@@ -1980,7 +2045,7 @@ async function startLiveMqtt(opts = {}) {
         const s = Array.isArray(obj) ? obj[0] : obj;
         if (s && (s.session_name || s.session_key)) {
           S.session = Object.assign(S.session || {}, s);
-          S.isRace = s.session_type === "Race" || /Race|Sprint/i.test(s.session_name || "");
+          S.isRace = isRaceSession(s);
           renderHeader();
         }
         return;
@@ -2077,6 +2142,7 @@ async function pollTick() {
     await Promise.all(jobs);
     if (ep !== S.epoch) return;
     ingest(batch);
+    if (batch.drivers?.length) rememberGrid(batch.drivers, S.session);
     render();
     const got = Object.values(batch).some(a => a && a.length);
     if (got) { S.lastDataAt = Date.now(); banner(null); }   // only clear the countdown/error banner once real data flows
@@ -2176,27 +2242,34 @@ $("#scrub").addEventListener("input", e => {
 });
 
 /* ============================== demo simulator ============================== */
+/* The 2026 grid (22 cars, FIA entry list). Drives the demo, and is the identity
+   fallback of last resort — the grid OpenF1 last sent (apex.gridCache) wins over
+   it, so it only shows when this browser has never loaded a real session.
+   Team colours are OpenF1's where known; Audi and Cadillac are placeholders
+   until real /drivers data replaces them. */
 const DEMO_GRID = [
-  [1,  "VER", "Max Verstappen",   "Red Bull Racing", "3671C6"],
-  [4,  "NOR", "Lando Norris",     "McLaren",         "FF8000"],
-  [81, "PIA", "Oscar Piastri",    "McLaren",         "FF8000"],
-  [16, "LEC", "Charles Leclerc",  "Ferrari",         "E80020"],
-  [44, "HAM", "Lewis Hamilton",   "Ferrari",         "E80020"],
-  [63, "RUS", "George Russell",   "Mercedes",        "27F4D2"],
-  [12, "ANT", "Kimi Antonelli",   "Mercedes",        "27F4D2"],
-  [14, "ALO", "Fernando Alonso",  "Aston Martin",    "229971"],
-  [18, "STR", "Lance Stroll",     "Aston Martin",    "229971"],
-  [10, "GAS", "Pierre Gasly",     "Alpine",          "0093CC"],
-  [43, "COL", "Franco Colapinto", "Alpine",          "0093CC"],
-  [23, "ALB", "Alex Albon",       "Williams",        "64C4FF"],
-  [55, "SAI", "Carlos Sainz",     "Williams",        "64C4FF"],
-  [22, "TSU", "Yuki Tsunoda",     "Racing Bulls",    "6692FF"],
-  [30, "LAW", "Liam Lawson",      "Racing Bulls",    "6692FF"],
-  [31, "OCO", "Esteban Ocon",     "Haas",            "B6BABD"],
-  [87, "BEA", "Oliver Bearman",   "Haas",            "B6BABD"],
-  [27, "HUL", "Nico Hulkenberg",  "Audi",            "00E701"],
-  [5,  "BOR", "Gabriel Bortoleto","Audi",            "00E701"],
-  [7,  "DOO", "Jack Doohan",      "Alpine",          "0093CC"],
+  [3,  "VER", "Max Verstappen",    "Red Bull Racing", "3671C6"],
+  [1,  "NOR", "Lando Norris",      "McLaren",         "FF8000"],
+  [81, "PIA", "Oscar Piastri",     "McLaren",         "FF8000"],
+  [16, "LEC", "Charles Leclerc",   "Ferrari",         "E80020"],
+  [44, "HAM", "Lewis Hamilton",    "Ferrari",         "E80020"],
+  [63, "RUS", "George Russell",    "Mercedes",        "27F4D2"],
+  [12, "ANT", "Kimi Antonelli",    "Mercedes",        "27F4D2"],
+  [6,  "HAD", "Isack Hadjar",      "Red Bull Racing", "3671C6"],
+  [14, "ALO", "Fernando Alonso",   "Aston Martin",    "229971"],
+  [18, "STR", "Lance Stroll",      "Aston Martin",    "229971"],
+  [23, "ALB", "Alex Albon",        "Williams",        "64C4FF"],
+  [55, "SAI", "Carlos Sainz",      "Williams",        "64C4FF"],
+  [10, "GAS", "Pierre Gasly",      "Alpine",          "0093CC"],
+  [43, "COL", "Franco Colapinto",  "Alpine",          "0093CC"],
+  [30, "LAW", "Liam Lawson",       "Racing Bulls",    "6692FF"],
+  [41, "LIN", "Arvid Lindblad",    "Racing Bulls",    "6692FF"],
+  [31, "OCO", "Esteban Ocon",      "Haas",            "B6BABD"],
+  [87, "BEA", "Oliver Bearman",    "Haas",            "B6BABD"],
+  [27, "HUL", "Nico Hulkenberg",   "Audi",            "F50537"],
+  [5,  "BOR", "Gabriel Bortoleto", "Audi",            "F50537"],
+  [11, "PER", "Sergio Perez",      "Cadillac",        "1E1E1E"],
+  [77, "BOT", "Valtteri Bottas",   "Cadillac",        "1E1E1E"],
 ];
 
 function startDemo() {
@@ -2233,7 +2306,7 @@ function startDemo() {
       if (c.retired) continue;
       let lapTime = c.base + DEG[c.compound] * c.tyreAge * (1 + c.tyreAge / 40);
       // scripted battle: NOR pressures VER mid-race
-      if (c.n === 4 && simT > 500 && simT < 1400) lapTime -= 0.55;
+      if (c.n === 1 && simT > 500 && simT < 1400) lapTime -= 0.55;
       lapTime += (Math.random() - 0.5) * 0.5;
       c.dist += dt / lapTime;
 
@@ -2255,7 +2328,7 @@ function startDemo() {
           c.tyreAge = 0; c.stintNo++;
           batch.pit.push({ driver_number: c.n, lap_number: c.lap, pit_duration: stop * 0.11 + 2, date: iso() });
           batch.stints.push({ driver_number: c.n, stint_number: c.stintNo, compound: c.compound, lap_start: c.lap, tyre_age_at_start: 0 });
-          if ([1, 4, 81, 16, 44, 63].includes(c.n)) radioSay(c.n, "Box, box. Box this lap.");
+          if ([3, 1, 81, 16, 44, 63].includes(c.n)) radioSay(c.n, "Box, box. Box this lap.");
         }
       }
     }
@@ -2279,11 +2352,11 @@ function startDemo() {
 
     // scripted radio to go with the NOR-hunts-VER storyline
     const tickN = Math.floor(simT / dt);
-    if (tickN === 15) radioSay(1, "Tyres feel good so far, we can extend this stint if we need to.");
-    if (tickN === 95) radioSay(4, "Gap to Verstappen two point one. You're quickest in sector one — push now.");
-    if (tickN === 140) radioSay(1, "My rears are starting to go, mate. How many laps can these do?");
+    if (tickN === 15) radioSay(3, "Tyres feel good so far, we can extend this stint if we need to.");
+    if (tickN === 95) radioSay(1, "Gap to Verstappen two point one. You're quickest in sector one — push now.");
+    if (tickN === 140) radioSay(3, "My rears are starting to go, mate. How many laps can these do?");
     if (tickN === 180) radioSay(16, "What position is Hamilton in? Are we racing him or the Mercedes?");
-    if (tickN === 220) radioSay(4, "DRS enabled. Let's get him, mate.");
+    if (tickN === 220) radioSay(1, "Overtake Mode's yours. Let's get him, mate.");
 
     if (leader.lap > 30 && !S.chequered) batch.race_control.push({ date: iso(), category: "Flag", flag: "CHEQUERED", message: "CHEQUERED FLAG" });
 
@@ -2484,7 +2557,8 @@ setInterval(updateWakeLock, 5000);
    out the interval, and re-arm the wake lock (it auto-releases on hide). */
 document.addEventListener("visibilitychange", () => {
   updateWakeLock();
-  if (document.visibilityState === "visible" && S.mode === "live") pollTick().catch(() => {});
+  // only REST-polled sessions need the nudge; during push sessions REST is often blocked
+  if (document.visibilityState === "visible" && S.mode === "live" && S.transport === "poll") pollTick().catch(() => {});
 });
 
 /* boot */

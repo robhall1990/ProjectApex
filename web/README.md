@@ -79,7 +79,8 @@ topic it receives — use it to confirm your broker URL.
 ## Claude insights
 
 1. Get an API key at [platform.claude.com](https://platform.claude.com).
-2. Settings ⚙︎ → paste it, pick a model (Opus 4.8 default; Haiku 4.5 is the cheap option).
+2. Settings ⚙︎ → paste it, pick a model (Opus 5.5 default; Haiku 5.5 is the cheap option).
+   A model saved from an older version is moved to its current equivalent automatically.
 3. Hit **✦ Ask Claude** any time, or enable auto-ask (~every 2½ min during live running).
 
 The key is stored in your browser's localStorage only and calls go directly

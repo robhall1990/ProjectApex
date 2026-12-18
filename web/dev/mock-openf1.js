@@ -27,8 +27,8 @@ const SESSIONS = [
 ];
 
 const GRID = [
-  [1,  "VER", "Max Verstappen",  "Red Bull Racing", "3671C6", 91.8],
-  [4,  "NOR", "Lando Norris",    "McLaren",         "FF8000", 91.9],
+  [3,  "VER", "Max Verstappen",  "Red Bull Racing", "3671C6", 91.8],
+  [1,  "NOR", "Lando Norris",    "McLaren",         "FF8000", 91.9],
   [16, "LEC", "Charles Leclerc", "Ferrari",         "E80020", 92.2],
   [44, "HAM", "Lewis Hamilton",  "Ferrari",         "E80020", 92.4],
   [63, "RUS", "George Russell",  "Mercedes",        "27F4D2", 92.5],
@@ -104,7 +104,7 @@ function build() {
   for (let t = 0; t <= 1300; t += 5) {
     for (const c of cars) {
       let lapTime = c.base + 0.05 * c.lap;
-      if (c.n === 4 && t > 300 && t < 800) lapTime -= 0.5;   // NOR chases VER
+      if (c.n === 1 && t > 300 && t < 800) lapTime -= 0.5;   // NOR chases VER
       c.dist += 5 / lapTime;
       const lapNow = Math.floor(c.dist) + 1;
       if (lapNow > c.lap && c.dist > 0) {
@@ -129,7 +129,7 @@ function build() {
   for (let t = 0; t <= 1300; t += 120) {
     DB.weather.push({ date: iso(t), air_temperature: 23.5, track_temperature: 38 + t / 200, rainfall: 0, wind_speed: 2.1, session_key: 77002 });
   }
-  for (const [t, n] of [[150, 1], [420, 4], [700, 1], [980, 16]]) {
+  for (const [t, n] of [[150, 3], [420, 1], [700, 3], [980, 16]]) {
     DB.team_radio.push({ driver_number: n, date: iso(t), recording_url: "/audio/radio.wav", session_key: 77002, meeting_key: 9001 });
   }
 
