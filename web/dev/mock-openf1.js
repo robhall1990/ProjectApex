@@ -185,6 +185,22 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   res.setHeader("Access-Control-Allow-Origin", "*");
 
+  // Test hooks: inspect broker state and inject failures from the e2e suite.
+  if (url.pathname.startsWith("/__mock/")) {
+    const reply = obj => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
+    if (url.pathname === "/__mock/state")
+      return reply({ connects: BROKER.connects, lastPassword: BROKER.lastPassword, tokenRequests: MOCK.tokenRequests,
+                     subscribers: BROKER.subs.size, framesSplit: BROKER.framesSplit });
+    if (url.pathname === "/__mock/drop-mqtt") {          // network blip / broker restart
+      const n = BROKER.sockets.size;
+      for (const sock of BROKER.sockets) sock.destroy();
+      return reply({ dropped: n });
+    }
+    if (url.pathname === "/__mock/refuse-next") { BROKER.refuseNext = +(url.searchParams.get("n") || 1); return reply({ ok: true }); }
+    if (url.pathname === "/__mock/token-ttl") { MOCK.tokenTtl = +(url.searchParams.get("s") || 1800); return reply({ ok: true }); }
+    res.writeHead(404); return res.end("{}");
+  }
+
   // OAuth2 password-grant token endpoint (mirrors api.openf1.org/token)
   if (url.pathname === "/token" && req.method === "POST") {
     let body = "";
@@ -194,8 +210,9 @@ const server = http.createServer((req, res) => {
       const user = p.get("username"), pass = p.get("password");
       if (!user || !pass) { res.writeHead(422, { "content-type": "application/json" }); return res.end(JSON.stringify({ detail: "missing credentials" })); }
       if (pass === "wrong") { res.writeHead(401, { "content-type": "application/json" }); return res.end(JSON.stringify({ detail: "bad credentials" })); }
+      MOCK.tokenRequests++;
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ access_token: "mock-token-" + Date.now(), token_type: "bearer", expires_in: 1800 }));
+      res.end(JSON.stringify({ access_token: "mock-token-" + Date.now() + "-" + MOCK.tokenRequests, token_type: "bearer", expires_in: MOCK.tokenTtl }));
     });
     return;
   }
@@ -260,6 +277,70 @@ function wsDecode(buf) {                          // client->server, one frame; 
 const mqttRemLen = (buf, i) => { let m = 1, v = 0, b; do { b = buf[i++]; v += (b & 0x7f) * m; m *= 128; } while (b & 0x80); return [v, i]; };
 const mqttLenBytes = n => { const o = []; do { let d = n % 128; n = Math.floor(n / 128); if (n > 0) d |= 0x80; o.push(d); } while (n > 0); return o; };
 
+/* One race shared by every connection, like the real broker: a client that
+   reconnects rejoins the same race rather than restarting it. Messages mirror
+   OpenF1's real feed — flat v1/<endpoint> topics, JSON rows carrying _id (ever
+   increasing) and _key (the document they update). Each tick's packets are
+   concatenated and cut into 113-byte WebSocket frames, so clients must cope
+   with several packets per frame *and* packets split across frames, both of
+   which MQTT-over-WebSocket allows. */
+const MOCK = { tokenRequests: 0, tokenTtl: 1800 };
+const BROKER = {
+  sockets: new Set(), subs: new Set(), timer: null, t: 0, nextId: 1,
+  connects: 0, lastPassword: null, refuseNext: 0, framesSplit: 0,
+  // lastPos seeded to the running order: like joining a race already in progress,
+  // a subscriber sees no position messages until someone actually changes place
+  cars: GRID.map(([n, , , , , base], i) => ({ n, base, dist: -i * 0.004, lap: 0, lastCross: 0, lastPos: i + 1 })),
+};
+const FRAME_CHUNK = 113;
+
+function mqttPublishPacket(topic, obj) {
+  const row = Object.assign({}, obj, { _id: BROKER.nextId++, _key: `${topic.split("/")[1]}:${obj.driver_number ?? obj.session_key}` });
+  const tb = Buffer.from(topic), pb = Buffer.from(JSON.stringify(row));
+  const body = Buffer.concat([Buffer.from([(tb.length >> 8) & 0xff, tb.length & 0xff]), tb, pb]);
+  return Buffer.concat([Buffer.from([0x30, ...mqttLenBytes(body.length)]), body]);   // PUBLISH, QoS 0
+}
+function sendChunked(socket, packets) {
+  const all = Buffer.concat(packets);
+  if (all.length > FRAME_CHUNK) BROKER.framesSplit++;
+  for (let i = 0; i < all.length; i += FRAME_CHUNK) socket.write(wsFrame(all.subarray(i, i + FRAME_CHUNK)));
+}
+
+function brokerTick() {
+  const B = BROKER, now = new Date().toISOString(), pk = [];
+  B.t += 5;
+  for (const c of B.cars) {
+    c.dist += 5 / c.base;
+    const lapNow = Math.floor(c.dist) + 1;
+    if (lapNow > c.lap && c.dist > 0) {
+      if (c.lap >= 1) pk.push(mqttPublishPacket("v1/laps", { driver_number: c.n, lap_number: c.lap, lap_duration: +(B.t - c.lastCross).toFixed(3), date_start: now, session_key: LIVE.key }));
+      c.lastCross = B.t; c.lap = lapNow;
+    }
+  }
+  const order = [...B.cars].sort((a, b) => b.dist - a.dist);
+  order.forEach((c, i) => {
+    // Real MQTT only publishes position when it *changes* — so a client that
+    // connects mid-race may never see one. Intervals stream continuously.
+    if (c.lastPos !== i + 1) {
+      c.lastPos = i + 1;
+      pk.push(mqttPublishPacket("v1/position", { driver_number: c.n, position: i + 1, date: now, session_key: LIVE.key }));
+    }
+    pk.push(mqttPublishPacket("v1/intervals", { driver_number: c.n, gap_to_leader: i ? +(((order[0].dist - c.dist) * c.base).toFixed(3)) : 0, interval: i ? +(((order[i - 1].dist - c.dist) * c.base).toFixed(3)) : 0, date: now, session_key: LIVE.key }));
+  });
+  for (const sock of B.subs) sendChunked(sock, pk);
+}
+
+/* CONNECT payload: client id, [will topic + message], [username], [password]. */
+function parseConnect(p) {
+  const [, vh] = mqttRemLen(p, 1);
+  const flags = p[vh + 7];                              // after "MQTT" name (6) + level (1)
+  let i = vh + 10;                                      // + flags (1) + keepalive (2)
+  const readStr = () => { const n = p.readUInt16BE(i); const v = p.subarray(i + 2, i + 2 + n).toString(); i += 2 + n; return v; };
+  readStr();                                            // client id
+  if (flags & 0x04) { readStr(); readStr(); }           // will topic + message
+  return { flags, username: flags & 0x80 ? readStr() : null, password: flags & 0x40 ? readStr() : null };
+}
+
 server.on("upgrade", (req, socket) => {
   const key = req.headers["sec-websocket-key"];
   if (!key) { socket.destroy(); return; }
@@ -268,44 +349,15 @@ server.on("upgrade", (req, socket) => {
     "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
     `Sec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: mqtt\r\n\r\n`
   );
-
-  let buf = Buffer.alloc(0), pubTimer = null, t = 0;
-  // lastPos seeded to the running order: like joining a race already in progress,
-  // the subscriber sees no position messages until someone actually changes place
-  const cars = GRID.map(([n, , , , , base], i) => ({ n, base, dist: -i * 0.004, lap: 0, lastCross: 0, lastPos: i + 1 }));
+  BROKER.sockets.add(socket);
   const sendMqtt = bytes => socket.write(wsFrame(Buffer.from(bytes)));
-  const publish = (topic, obj) => {
-    const tb = Buffer.from(topic), pb = Buffer.from(JSON.stringify(obj));
-    const body = [(tb.length >> 8) & 0xff, tb.length & 0xff, ...tb, ...pb];
-    sendMqtt([0x30, ...mqttLenBytes(body.length), ...body]);   // PUBLISH, QoS 0
+  const forget = () => {
+    BROKER.sockets.delete(socket); BROKER.subs.delete(socket);
+    if (!BROKER.subs.size && BROKER.timer) { clearInterval(BROKER.timer); BROKER.timer = null; }
   };
+  socket.on("close", forget);
 
-  function startPublishing() {
-    if (pubTimer) return;
-    pubTimer = setInterval(() => {
-      t += 5;
-      for (const c of cars) {
-        c.dist += 5 / c.base;
-        const lapNow = Math.floor(c.dist) + 1;
-        if (lapNow > c.lap && c.dist > 0) {
-          if (c.lap >= 1) publish(`v1/laps/${c.n}`, { driver_number: c.n, lap_number: c.lap, lap_duration: +(t - c.lastCross).toFixed(3), date_start: new Date().toISOString(), session_key: LIVE.key });
-          c.lastCross = t; c.lap = lapNow;
-        }
-      }
-      const order = [...cars].sort((a, b) => b.dist - a.dist);
-      order.forEach((c, i) => {
-        // Real MQTT only publishes position when it *changes* — so a client that
-        // connects mid-race may never see one. Intervals stream continuously.
-        if (c.lastPos !== i + 1) {
-          c.lastPos = i + 1;
-          publish(`v1/position/${c.n}`, { driver_number: c.n, position: i + 1, date: new Date().toISOString(), session_key: LIVE.key });
-        }
-        publish(`v1/intervals/${c.n}`, { driver_number: c.n, gap_to_leader: i ? +(((order[0].dist - c.dist) * c.base).toFixed(3)) : 0, interval: i ? +(((order[i - 1].dist - c.dist) * c.base).toFixed(3)) : 0, date: new Date().toISOString(), session_key: LIVE.key });
-      });
-    }, 500);
-    socket.on("close", () => clearInterval(pubTimer));
-  }
-
+  let buf = Buffer.alloc(0);
   socket.on("data", chunk => {
     buf = Buffer.concat([buf, chunk]);
     let frame;
@@ -315,11 +367,12 @@ server.on("upgrade", (req, socket) => {
       const p = frame.payload; if (!p.length) continue;
       const type = p[0] >> 4;
       if (type === 1) {                                       // CONNECT
-        const [, vh] = mqttRemLen(p, 1);                      // connect flags live at varHeader+7
-        const flags = p[vh + 7];
+        const { flags, password } = parseConnect(p);
+        BROKER.connects++; BROKER.lastPassword = password;
         // OpenF1 auth: token is the password. Reject if the password flag (0x40)
         // is unset, so a client that puts the token in the wrong field is caught.
         if (!(flags & 0x40)) { sendMqtt([0x20, 0x02, 0x00, 0x04]); return; }   // CONNACK bad credentials
+        if (BROKER.refuseNext > 0) { BROKER.refuseNext--; sendMqtt([0x20, 0x02, 0x00, 0x05]); return; }   // not authorised
         sendMqtt([0x20, 0x02, 0x00, 0x00]);                   // CONNACK accepted
       } else if (type === 8) {                                // SUBSCRIBE -> SUBACK, then stream
         const [, i] = mqttRemLen(p, 1);
@@ -327,10 +380,12 @@ server.on("upgrade", (req, socket) => {
         // Announce the live session (push-only clients learn it from here).
         // Deliberately NO v1/drivers: MQTT streams only what changes, and driver
         // metadata doesn't — so the app must derive the field from timing rows.
-        publish("v1/sessions", { session_key: LIVE.key, session_name: "Race", session_type: "Race", circuit_short_name: "Mockshire", country_name: "Mockland", year: 2026 });
+        const snap = [mqttPublishPacket("v1/sessions", { session_key: LIVE.key, session_name: "Race", session_type: "Race", circuit_short_name: "Mockshire", country_name: "Mockland", year: 2026 })];
         for (const [n] of GRID)
-          publish(`v1/stints/${n}`, { driver_number: n, stint_number: 1, compound: "SOFT", lap_start: 1, tyre_age_at_start: 0, session_key: LIVE.key });
-        startPublishing();
+          snap.push(mqttPublishPacket("v1/stints", { driver_number: n, stint_number: 1, compound: "SOFT", lap_start: 1, tyre_age_at_start: 0, session_key: LIVE.key }));
+        sendChunked(socket, snap);
+        BROKER.subs.add(socket);
+        if (!BROKER.timer) BROKER.timer = setInterval(brokerTick, 500);
       } else if (type === 12) sendMqtt([0xd0, 0x00]);         // PINGREQ -> PINGRESP
       else if (type === 14) { socket.end(); return; }         // DISCONNECT
     }

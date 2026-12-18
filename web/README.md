@@ -68,13 +68,22 @@ locked-down responses without CORS headers**, so browsers can't read them even w
 paid token (curl and Python can — CORS only exists in browsers). OpenF1's other real-time
 channel, **MQTT**, has no such restriction.
 
-The app ships a dependency-free MQTT-over-WebSocket client. In Settings ⚙︎ → **Real-time
-push**, tick it on and paste the broker's WebSocket URL from OpenF1's real-time
-documentation; with sign-in active, live timing then streams straight in — the header shows
-**● live push** instead of **● updating**. If the broker is unreachable the app silently
-falls back to REST polling (which works fine outside the live-session lockdown). Settings ⚙︎
-→ **Test connection** includes a push probe that connects, subscribes, and reports the first
-topic it receives — use it to confirm your broker URL.
+The app ships a dependency-free MQTT-over-WebSocket client. Real-time push is on by default
+and pre-filled with OpenF1's broker (`wss://mqtt.openf1.org:8084/mqtt`); with sign-in active,
+live timing streams straight in and the header shows **● live push** instead of **● updating**.
+Settings ⚙︎ → **Test connection** includes a push probe that connects, subscribes, and reports
+the topics it receives.
+
+The connection looks after itself for a whole race:
+
+- **Drops reconnect automatically** (a phone switching apps, a network blip): the header shows
+  **↻ reconnecting** and the app retries with backoff, up to every 30 s, with a fresh sign-in
+  if the broker refused the old token. The banner offers **Reconnect now**.
+- **Returning to the tab** reconnects straight away if the connection died while it was hidden.
+- **Token expiry:** OpenF1 tokens last about an hour, so a couple of minutes before expiry the
+  app signs in again and reconnects with the new token (needs "Stay signed in").
+- Outside push-only mode, if push can't connect after three tries the app falls back to REST
+  polling (which works fine outside the live-session lockdown).
 
 ## Claude insights
 
