@@ -524,10 +524,12 @@ const S = {
   cursors: {},
   pollTimer: null, pollCount: 0, backoff: 0, lastDataAt: 0,
   mqtt: null, mqttBuf: null, mqttFlushTimer: null, mqttWatchdog: null, transport: null,
+  push: null,                      // live push session: {direct, attempt, state, retryTimer, rotateTimer}
   replay: null,                    // {log:[], ptr, t0, t1, t, playing, timer}
   demo: null,
   aiBusy: false, aiTimer: null,
   epoch: 0,                        // bumped on every mode/session switch; stale async work bails
+  dataVersion: 0,                  // bumped by every ingest/reset; lets renderers skip unchanged redraws
 };
 
 function resetData() {
@@ -541,6 +543,7 @@ function resetData() {
     h2hA: null, h2hB: null, h2hManual: false,
     insights: [], seenInsightKeys: new Map(), cursors: {}, pollCount: 0, backoff: 0, lastDataAt: 0,
   });
+  S.dataVersion++;
   stopRadioPlayback();
   $("#aiFeed").innerHTML = "";
 }
@@ -598,10 +601,16 @@ function createMqttClient({ url, username, password, clientId, onConnect, onMess
     return [0x82, ...remLen(body.length), ...body];
   }
 
-  // decode a variable-length "remaining length" starting at offset i
+  // Decode a variable-length "remaining length" starting at offset i.
+  // Returns [value, nextOffset]; null when its bytes haven't all arrived yet;
+  // false when it's malformed (the spec allows at most four length bytes).
   function readRemLen(buf, i) {
-    let mult = 1, val = 0, byte;
-    do { byte = buf[i++]; val += (byte & 0x7f) * mult; mult *= 128; } while (byte & 0x80);
+    let mult = 1, val = 0, byte, n = 0;
+    do {
+      if (n++ === 4) return false;
+      if (i >= buf.length) return null;
+      byte = buf[i++]; val += (byte & 0x7f) * mult; mult *= 128;
+    } while (byte & 0x80);
     return [val, i];
   }
 
@@ -609,8 +618,13 @@ function createMqttClient({ url, username, password, clientId, onConnect, onMess
     const type = buf[0] >> 4;
     const [, hdrEnd] = readRemLen(buf, 1);
     if (type === 2) {                                   // CONNACK
-      if (buf[hdrEnd + 1] === 0) { alive = true; onConnect && onConnect(); }
-      else onError && onError(new Error("MQTT CONNACK refused (code " + buf[hdrEnd + 1] + ")"));
+      const rc = buf[hdrEnd + 1];
+      if (rc === 0) { alive = true; onConnect && onConnect(); }
+      else {
+        const e = new Error("MQTT connection refused (code " + rc + ")");
+        e.connack = rc;                                 // 4 = bad credentials, 5 = not authorised
+        onError && onError(e);
+      }
     } else if (type === 3) {                            // PUBLISH
       let i = hdrEnd;
       const tlen = (buf[i] << 8) | buf[i + 1]; i += 2;
@@ -626,16 +640,27 @@ function createMqttClient({ url, username, password, clientId, onConnect, onMess
     try { ws = new WebSocket(url, "mqtt"); } catch (e) { onError && onError(e); return; }
     ws.binaryType = "arraybuffer";
     ws.onopen = () => { send(connectPacket()); pingTimer = setInterval(() => send([0xc0, 0x00]), 45000); };
+    // MQTT over WebSocket lets one frame carry several packets *or part of one*,
+    // so bytes that don't yet complete a packet wait for the next frame.
+    let pending = new Uint8Array(0);
     ws.onmessage = ev => {
-      const data = new Uint8Array(ev.data);
-      // a single WS frame can carry several MQTT packets back to back
+      const chunk = new Uint8Array(ev.data);
+      let data = chunk;
+      if (pending.length) {
+        data = new Uint8Array(pending.length + chunk.length);
+        data.set(pending); data.set(chunk, pending.length);
+      }
       let i = 0;
       while (i < data.length) {
-        const [rl, after] = readRemLen(data, i + 1);
-        const end = after + rl;
-        handlePacket(data.slice(i, end));
+        const hdr = readRemLen(data, i + 1);
+        if (hdr === false) { i = data.length; break; }   // corrupt stream: drop what we have
+        if (hdr === null) break;                         // length bytes still in flight
+        const end = hdr[1] + hdr[0];
+        if (end > data.length) break;                    // body continues in the next frame
+        handlePacket(data.subarray(i, end));
         i = end;
       }
+      pending = data.slice(i);
     };
     ws.onerror = () => onError && onError(new Error("WebSocket error"));
     ws.onclose = () => { clearInterval(pingTimer); alive = false; if (!closed) onClose && onClose(); };
@@ -697,6 +722,7 @@ function ensureDriver(n) {
 }
 
 function ingest(batch, opts = {}) {
+  S.dataVersion++;
   const silent = !!opts.silent;   // replay backfill: skip insight generation
   if (batch.drivers) for (const d of batch.drivers) {
     const prev = S.drivers.get(d.driver_number);
@@ -965,6 +991,35 @@ function computeRows() {
 }
 
 /* ============================== rendering ============================== */
+/* Live data re-renders several times a second. Rebuilding DOM that didn't
+   change costs time on phones and, worse, swaps elements out from under a
+   finger mid-tap so the tap is lost. These helpers only touch what changed. */
+function setHTML(el, html) {
+  if (el._html !== html) { el.innerHTML = html; el._html = html; }
+}
+
+/* Keyed table rows: each row element lives as long as its key (the driver),
+   is reordered by moving it, and has its cells rewritten only when they change. */
+function syncRows(tbody, items) {
+  const existing = new Map();
+  for (const tr of [...tbody.children]) {
+    if (tr.dataset.key != null) existing.set(tr.dataset.key, tr); else tr.remove();
+  }
+  let prev = null;
+  for (const it of items) {
+    let tr = existing.get(it.key);
+    if (tr) existing.delete(it.key);
+    else { tr = document.createElement("tr"); tr.dataset.key = it.key; }
+    if (tr._html !== it.html) { tr.innerHTML = it.html; tr._html = it.html; }
+    if (tr.className !== it.cls) tr.className = it.cls;
+    if (it.n != null && tr.dataset.n !== String(it.n)) tr.dataset.n = String(it.n);
+    const want = prev ? prev.nextSibling : tbody.firstChild;
+    if (want !== tr) tbody.insertBefore(tr, want);
+    prev = tr;
+  }
+  for (const tr of existing.values()) tr.remove();
+}
+
 function render() {
   renderHeader();
   const rows = computeRows();
@@ -987,7 +1042,9 @@ function renderHeader() {
   if (S.mode === "live") {
     sync.style.display = "";
     const push = S.transport === "mqtt";
-    if (!S.lastDataAt) { sync.className = "chip"; sync.textContent = push ? "⏳ connecting push…" : "⏳ waiting for data"; }
+    if (push && S.push?.state === "retrying") { sync.className = "chip sync-stale"; sync.textContent = "↻ reconnecting"; }
+    else if (push && S.push?.state === "signin") { sync.className = "chip sync-stale"; sync.textContent = "🔐 sign in"; }
+    else if (!S.lastDataAt) { sync.className = "chip"; sync.textContent = push ? "⏳ connecting push…" : "⏳ waiting for data"; }
     else {
       const age = Math.round((Date.now() - S.lastDataAt) / 1000);
       const ok = age <= Math.max(12, cfg.pollSec * 3);
@@ -1047,23 +1104,22 @@ function renderBoard(rows) {
       <span class="tla"><span class="teambar" style="background:${teamColor(d.team_colour)}"></span>${esc(tla(r.n))}${arrow}</span></td>`;
   };
   if (S.isRace) {
-    thead.innerHTML = "<tr><th>P</th><th>Driver</th><th>Gap</th><th>Int</th><th>Last</th><th>Tyre</th><th>Pit</th></tr>";
-    tbody.innerHTML = rows.map(r => {
+    setHTML(thead, "<tr><th>P</th><th>Driver</th><th>Gap</th><th>Int</th><th>Last</th><th>Tyre</th><th>Pit</th></tr>");
+    syncRows(tbody, rows.map(r => {
       const d = S.drivers.get(r.n) || {};
-      return `<tr data-n="${r.n}" class="${S.focus === r.n ? "sel" : ""}">
+      return { key: String(r.n), n: r.n, cls: S.focus === r.n ? "sel" : "", html: `
         <td class="pos">${r.pos < 99 ? r.pos : "—"}</td>
         ${drvCell(r, d)}
         <td>${r.gap === "LEADER" ? '<span style="color:var(--muted)">Leader</span>' : esc(fmtGap(r.gap))}</td>
         <td>${esc(fmtGap(r.interval))}</td>
         <td class="${lapCls(r)}">${fmtLap(r.last)}</td>
         <td><span class="tyre ${r.tyre.cls}">${r.tyre.letter}${r.tyre.age != null ? " " + r.tyre.age : ""}</span></td>
-        <td>${r.pits || 0}</td>
-      </tr>`;
-    }).join("");
+        <td>${r.pits || 0}</td>` };
+    }));
   } else {
     const quali = rows.some(r => r.seg != null);
-    thead.innerHTML = `<tr><th>P</th><th>Driver</th><th>Best${quali ? ` (Q${rows[0].seg + 1})` : ""}</th><th>Gap</th><th>Last</th><th>Tyre</th><th>${quali ? "Cutoff" : "Laps"}</th></tr>`;
-    tbody.innerHTML = rows.map(r => {
+    setHTML(thead, `<tr><th>P</th><th>Driver</th><th>Best${quali ? ` (Q${rows[0].seg + 1})` : ""}</th><th>Gap</th><th>Last</th><th>Tyre</th><th>${quali ? "Cutoff" : "Laps"}</th></tr>`);
+    syncRows(tbody, rows.map(r => {
       const d = S.drivers.get(r.n) || {};
       const isFL = S.sessionBest && S.sessionBest.n === r.n;
       let lastCell;
@@ -1072,16 +1128,15 @@ function renderBoard(rows) {
           ? (r.cutDelta != null ? `<span class="cut-out">+${r.cutDelta.toFixed(3)}</span>` : `<span class="cut-out">no time</span>`)
           : (r.cutDelta != null && r.cutDelta < 0 ? `<span class="cut-safe">−${Math.abs(r.cutDelta).toFixed(3)}</span>` : '<span style="color:var(--muted)">—</span>');
       } else lastCell = String(r.lapsRun || 0);
-      return `<tr data-n="${r.n}" class="${S.focus === r.n ? "sel" : ""}${r.drop ? " drop" : ""}">
+      return { key: String(r.n), n: r.n, cls: (S.focus === r.n ? "sel" : "") + (r.drop ? " drop" : ""), html: `
         <td class="pos">${r.pos}</td>
         ${drvCell(r, d)}
         <td class="${isFL ? "best" : ""}">${fmtLap(r.best)}</td>
         <td>${r.gap === "FASTEST" ? '<span style="color:var(--muted)">—</span>' : esc(fmtGap(r.gap))}</td>
         <td>${fmtLap(r.last)}</td>
         <td><span class="tyre ${r.tyre.cls}">${r.tyre.letter}</span></td>
-        <td>${lastCell}</td>
-      </tr>`;
-    }).join("");
+        <td>${lastCell}</td>` };
+    }));
   }
 }
 
@@ -1127,11 +1182,11 @@ function renderLadder(rows) {
       <circle cx="${x}" cy="${y0}" r="${focused ? 8 : 6.5}" fill="${col}" stroke="${focused ? "#e8ecf3" : "#0b0e14"}" stroke-width="2"/>
       <text x="${x}" y="${yLab}" fill="#e8ecf3" font-size="11.5" font-weight="700" text-anchor="middle">${esc(tla(r.n))}</text></g>`;
   }
-  $("#ladder").innerHTML = svg;
+  setHTML($("#ladder"), svg);
 }
 
 /* Race trace */
-const trace = { data: null, hoverLap: null };
+const trace = { data: null, hoverLap: null, sig: "", draws: 0 };
 function traceSeries() {
   if (!S.isRace || S.maxLap < 3) return null;
   // leader via the same ranking the board uses (position data may be absent on push)
@@ -1160,6 +1215,10 @@ function traceSeries() {
 
 function renderTrace() {
   const card = $("#traceCard");
+  const cv0 = $("#trace");
+  const sig = [S.dataVersion, S.focus, trace.hoverLap, cv0.clientWidth, cv0.clientHeight, window.devicePixelRatio || 1].join("|");
+  if (sig === trace.sig) return;
+  trace.sig = sig;
   const data = traceSeries();
   trace.data = data;
   if (!data) { card.style.display = "none"; return; }
@@ -1247,6 +1306,7 @@ function renderTrace() {
   ctx.globalAlpha = 1;
 
   trace.geom = { padL, padR, padT, padB, w, h, vmin, vmax, xOf, yOf };
+  trace.draws++;
 }
 
 $("#trace").addEventListener("mousemove", e => {
@@ -1333,12 +1393,20 @@ function renderH2H(rows) {
     const d = lastA - lastB;
     stats.push(`<span class="stat">last lap <b>${Math.abs(d) < 0.005 ? "even" : `${esc(tla(d < 0 ? a : b))} −${Math.abs(d).toFixed(2)}s`}</b></span>`);
   }
-  $("#h2hStats").innerHTML = stats.join("");
+  setHTML($("#h2hStats"), stats.join(""));
 
-  // gap-over-time chart
+  // gap-over-time chart — redrawn only when the data, pair or size changes
   const cv = $("#h2h");
   const dpr = window.devicePixelRatio || 1;
   const w = cv.clientWidth, h = cv.clientHeight;
+  const chartSig = [S.dataVersion, a, b, w, h, dpr].join("|");
+  if (cv._sig !== chartSig) { cv._sig = chartSig; drawH2HChart(cv, a, b, dpr, w, h, colA, colB); }
+
+  // last five common laps
+  renderH2HLaps(a, b, colA, colB);
+}
+
+function drawH2HChart(cv, a, b, dpr, w, h, colA, colB) {
   if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
   const ctx = cv.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1378,8 +1446,9 @@ function renderH2H(rows) {
     ctx.fillStyle = "#66707e"; ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "center";
     ctx.fillText("Not enough shared interval history yet", w / 2, h / 2);
   }
+}
 
-  // last five common laps
+function renderH2HLaps(a, b, colA, colB) {
   const mA = S.laps.get(a), mB = S.laps.get(b);
   const common = [];
   if (mA && mB) {
@@ -1388,12 +1457,12 @@ function renderH2H(rows) {
       if (la && lb) common.push({ l, la, lb });
     }
   }
-  $("#h2hLaps thead").innerHTML = `<tr><th>Lap</th><th style="color:${colA}">${esc(tla(a))}</th><th style="color:${colB}">${esc(tla(b))}</th><th>Δ</th></tr>`;
-  $("#h2hLaps tbody").innerHTML = common.map(({ l, la, lb }) => {
+  setHTML($("#h2hLaps thead"), `<tr><th>Lap</th><th style="color:${colA}">${esc(tla(a))}</th><th style="color:${colB}">${esc(tla(b))}</th><th>Δ</th></tr>`);
+  setHTML($("#h2hLaps tbody"), common.map(({ l, la, lb }) => {
     const d = la - lb;
     return `<tr><td class="pos">L${l}</td><td>${fmtLap(la)}</td><td>${fmtLap(lb)}</td>
       <td class="${d <= 0 ? "lap-fast" : "lap-slow"}">${d <= 0 ? "−" : "+"}${Math.abs(d).toFixed(3)} ${esc(tla(d <= 0 ? a : b))}</td></tr>`;
-  }).join("") || `<tr><td colspan="4" style="color:var(--muted)">No completed laps in common yet.</td></tr>`;
+  }).join("") || `<tr><td colspan="4" style="color:var(--muted)">No completed laps in common yet.</td></tr>`);
 }
 
 for (const id of ["h2hA", "h2hB"]) $("#" + id).addEventListener("change", () => {
@@ -1424,12 +1493,12 @@ function sessionClockLabel() {
 function renderFeed() {
   const feed = $("#feed");
   $("#feedEmpty").style.display = S.insights.length ? "none" : "block";
-  feed.innerHTML = S.insights.slice(0, 18).map((i, idx) => `
+  setHTML(feed, S.insights.slice(0, 18).map((i, idx) => `
     <div class="insight prio-${i.prio}">
       <div class="ico">${i.icon}</div>
       <div><div class="t">${esc(i.title)}</div><div class="d">${esc(i.desc)}</div></div>
       <div class="when">${esc(i.at)}<button class="explain" data-i="${idx}" title="Ask Claude to explain this">✦</button></div>
-    </div>`).join("");
+    </div>`).join(""));
 }
 
 $("#feed").addEventListener("click", e => {
@@ -1469,7 +1538,7 @@ function renderRadio() {
   const rows = sorted.slice(0, RADIO_SHOWN);
   $("#radioCount").textContent = S.radio.length + " message" + (S.radio.length === 1 ? "" : "s");
   $("#radioMore").textContent = S.radio.length > RADIO_SHOWN ? `showing latest ${RADIO_SHOWN} of ${S.radio.length}` : "";
-  $("#radioList").innerHTML = rows.map(r => {
+  setHTML($("#radioList"), rows.map(r => {
     const n = r.driver_number, d = S.drivers.get(n) || {};
     const t = Date.parse(r.date);
     const lap = S.isRace ? lapAtDate(n, t) : null;
@@ -1487,7 +1556,7 @@ function renderRadio() {
       ${text}
       <span class="when">${esc(when)}</span>
     </div>`;
-  }).join("");
+  }).join(""));
 }
 
 $("#radioList").addEventListener("click", e => {
@@ -1568,8 +1637,8 @@ function renderStrategy(rows) {
   card.style.display = show ? "block" : "none";
   if (!show) return;
   const top = rows.filter(r => r.pos < 99).slice(0, 10);
-  $("#strat thead").innerHTML = "<tr><th>Driver</th><th>Tyre</th><th>Deg/lap</th><th>Pit window</th><th>Undercut ahead</th></tr>";
-  $("#strat tbody").innerHTML = top.map((r, i) => {
+  setHTML($("#strat thead"), "<tr><th>Driver</th><th>Tyre</th><th>Deg/lap</th><th>Pit window</th><th>Undercut ahead</th></tr>");
+  syncRows($("#strat tbody"), top.map((r, i) => {
     const d = S.drivers.get(r.n) || {};
     const w = pitWindow(r.n);
     const deg = w?.deg;
@@ -1582,14 +1651,13 @@ function renderStrategy(rows) {
       : u.laps <= 2 ? `<span class="und-on">ON — jumps ${tla(top[i - 1].n)} in ~${u.laps} lap${u.laps > 1 ? "s" : ""}</span>`
       : u.laps <= 4 ? `<span class="und-near">~${u.laps} laps on ${tla(top[i - 1].n)}</span>`
       : `<span style="color:var(--muted)">weak (~${u.laps} laps)</span>`;
-    return `<tr data-n="${r.n}" class="${S.focus === r.n ? "sel" : ""}">
+    return { key: String(r.n), n: r.n, cls: S.focus === r.n ? "sel" : "", html: `
       <td class="drv"><span class="tla"><span class="teambar" style="background:${teamColor(d.team_colour)}"></span>${esc(tla(r.n))}</span></td>
       <td><span class="tyre ${r.tyre.cls}">${r.tyre.letter}${r.tyre.age != null ? " " + r.tyre.age : ""}</span></td>
       <td>${deg != null ? (deg >= 0 ? "+" : "") + deg.toFixed(2) + "s" : "—"}</td>
       <td>${winTxt}</td>
-      <td>${undTxt}</td>
-    </tr>`;
-  }).join("");
+      <td>${undTxt}</td>` };
+  }));
 }
 
 $("#strat tbody").addEventListener("click", e => {
@@ -1989,6 +2057,7 @@ function apiTrouble(e) {
 $("#banner").addEventListener("click", e => {
   const b = e.target.closest(".banner-act");
   if (b && b.dataset.act === "push") goLivePush();
+  if (b && b.dataset.act === "reconnect") reconnectPushNow(true);
 });
 
 /* ---------- live: MQTT push preferred, REST polling as fallback ---------- */
@@ -2016,16 +2085,20 @@ const MQTT_TOPICS = [...MQTT_ENDPOINTS].map(e => `v1/${e}/#`).concat(["v1/sessio
 /* Start live over MQTT. opts.direct = push-only: REST session discovery was
    blocked (live-session CORS lockdown), so there's no session context yet — we
    subscribe straight to the live stream and learn the session from v1/sessions;
-   MQTT failure surfaces as a banner rather than falling back to blocked REST. */
+   MQTT failure never falls back to (blocked) REST, it keeps reconnecting.
+
+   The push session — flush timer, watchdog, retry state — outlives any single
+   connection. A dropped socket (a phone backgrounding the tab, a network blip,
+   the broker closing at token expiry) reconnects by itself with backoff and a
+   fresh token; outside push-only mode, three failed attempts fall back to
+   REST polling as before. */
+const PUSH_RETRY_MAX_MS = 30000;
+
 async function startLiveMqtt(opts = {}) {
   const ep = S.epoch;
-  let tok = "";
-  try { tok = await of1Bearer(); } catch {}
-  if (ep !== S.epoch) return;
-  if (!tok) { if (!opts.direct) startPolling(); else banner("🔐 Sign in to OpenF1 (Settings ⚙︎) to use real-time push."); return; }
-
   S.transport = "mqtt";
   S.mqttBuf = {};
+  S.push = { direct: !!opts.direct, attempt: 0, state: "connecting", retryTimer: null, rotateTimer: null };
   const flush = () => {
     if (ep !== S.epoch || !S.mqttBuf) return;
     if (!Object.keys(S.mqttBuf).length) return;
@@ -2035,10 +2108,41 @@ async function startLiveMqtt(opts = {}) {
   };
   S.mqttFlushTimer = setInterval(flush, 700);
 
-  S.mqtt = createMqttClient({
+  S.mqttWatchdog = setTimeout(() => {
+    if (ep === S.epoch && !S.lastDataAt && S.push?.state === "live")
+      opts.direct ? banner("📡 Push connected but no data yet. If the session hasn’t started, it’ll begin streaming at lights out — leave this open.") : fallbackToPolling(ep);
+  }, 12000);
+
+  await connectPush(ep);
+}
+
+/* Open one push connection with a currently-valid token. */
+async function connectPush(ep) {
+  const P = S.push;
+  if (!P || ep !== S.epoch) return;
+  clearTimeout(P.retryTimer); P.retryTimer = null;
+  let tok = "";
+  try { tok = await of1Bearer(); } catch {}
+  if (ep !== S.epoch || S.push !== P) return;
+  if (!tok) {
+    if (!P.direct) { fallbackToPolling(ep); return; }
+    P.state = "signin"; renderHeader();
+    banner("🔐 Sign in to OpenF1 (Settings ⚙︎) to use real-time push.");
+    return;
+  }
+  const c = createMqttClient({
     url: cfg.mqttUrl,
     username: of1.user || "apex", password: tok,   // OpenF1: token is the MQTT password
-    onConnect: () => { if (ep === S.epoch) { S.mqtt.subscribe(MQTT_TOPICS); if (opts.direct) banner("📡 Real-time push connected — waiting for the next timing update…"); } },
+    onConnect: () => {
+      if (ep !== S.epoch || S.mqtt !== c) return;
+      c.subscribe(MQTT_TOPICS);
+      const recovered = P.attempt > 0;
+      P.attempt = 0; P.state = "live";
+      schedulePushRotation(ep);
+      if (recovered) banner(null);
+      else if (P.direct) banner("📡 Real-time push connected — waiting for the next timing update…");
+      renderHeader();
+    },
     onMessage: (topic, payload) => {
       let obj; try { obj = JSON.parse(payload); } catch { return; }
       if (topic.includes("/sessions")) {                 // learn the live session from the stream
@@ -2051,23 +2155,69 @@ async function startLiveMqtt(opts = {}) {
         return;
       }
       const seg = topic.split("/").find(s => MQTT_ENDPOINTS.has(s));
-      if (!seg) return;
+      if (!seg || !S.mqttBuf) return;
       (S.mqttBuf[seg] ||= []).push(...(Array.isArray(obj) ? obj : [obj]));
     },
-    onError: () => onMqttDrop(ep, opts.direct),
-    onClose: () => onMqttDrop(ep, opts.direct),
+    onError: e => onPushDrop(ep, c, e),
+    onClose: () => onPushDrop(ep, c),
   });
-
-  S.mqttWatchdog = setTimeout(() => {
-    if (ep === S.epoch && !S.lastDataAt)
-      opts.direct ? banner("📡 Push connected but no data yet. If the session hasn’t started, it’ll begin streaming at lights out — leave this open.") : fallbackToPolling(ep);
-  }, 12000);
+  S.mqtt = c;
 }
 
-function onMqttDrop(ep, direct) {
-  if (ep !== S.epoch || S.mode !== "live") return;
-  if (direct) { stopMqtt(); banner('📡 Real-time push disconnected. <button class="banner-act" data-act="push">Reconnect</button>'); }
-  else fallbackToPolling(ep);
+/* A connection died. onerror and onclose both fire for one failure, and a
+   replaced socket can still report in — only the current one counts, once. */
+function onPushDrop(ep, c, err) {
+  const P = S.push;
+  if (ep !== S.epoch || S.mode !== "live" || !P || S.mqtt !== c) return;
+  S.mqtt = null;
+  try { c.close(); } catch {}
+  clearTimeout(P.rotateTimer); P.rotateTimer = null;
+  // a refused login means this token is no good: drop it so the next attempt
+  // signs in afresh from stored credentials (or asks for sign-in)
+  if (err && (err.connack === 4 || err.connack === 5) && of1.token) { of1.token = ""; of1.exp = 0; }
+  P.attempt++;
+  if (!P.direct && P.attempt > 3) { fallbackToPolling(ep); return; }
+  P.state = "retrying";
+  const delay = Math.min(PUSH_RETRY_MAX_MS, 1000 * 2 ** (P.attempt - 1)) * (0.8 + Math.random() * 0.4);
+  P.retryTimer = setTimeout(() => connectPush(ep), delay);
+  banner(`📡 Real-time push dropped — reconnecting${P.attempt > 1 ? ` (attempt ${P.attempt})` : ""}… <button class="banner-act" data-act="reconnect">Reconnect now</button>`);
+  renderHeader();
+}
+
+/* OpenF1 tokens last about an hour and a race runs about two. In case the
+   broker ends a session when its token expires, reconnect with a fresh token a
+   couple of minutes beforehand. Needs stored credentials to mint one. */
+function schedulePushRotation(ep) {
+  const P = S.push;
+  if (!P) return;
+  clearTimeout(P.rotateTimer); P.rotateTimer = null;
+  if (!of1.exp || !(of1.user && of1.pass)) return;
+  P.rotateTimer = setTimeout(() => rotatePush(ep), Math.max(5000, of1.exp - 120000 - Date.now()));
+}
+
+async function rotatePush(ep) {
+  const P = S.push;
+  if (!P || ep !== S.epoch || S.mode !== "live") return;
+  try { await of1Login(of1.user, of1.pass); }
+  catch { P.rotateTimer = setTimeout(() => rotatePush(ep), 30000); return; }   // keep the live connection, try again shortly
+  if (ep !== S.epoch || S.push !== P) return;
+  const old = S.mqtt; S.mqtt = null;
+  try { old && old.close(); } catch {}
+  await connectPush(ep);
+}
+
+/* Reconnect without waiting: a pending backoff is cut short, and a socket that
+   says it's open but has gone quiet after data was flowing (a phone that froze
+   the tab) is replaced. Used on tab return and by the banner button. */
+function reconnectPushNow(force = false) {
+  const P = S.push;
+  if (S.mode !== "live" || S.transport !== "mqtt" || !P || P.state === "signin") return;
+  const quiet = S.lastDataAt && Date.now() - S.lastDataAt > 20000;
+  const waiting = !!P.retryTimer;
+  if (!force && !waiting && !(S.mqtt?.isAlive() && quiet)) return;
+  const old = S.mqtt; S.mqtt = null;
+  try { old && old.close(); } catch {}
+  connectPush(S.epoch);
 }
 
 function fallbackToPolling(ep) {
@@ -2094,6 +2244,7 @@ function goLivePush() {
 }
 
 function stopMqtt() {
+  if (S.push) { clearTimeout(S.push.retryTimer); clearTimeout(S.push.rotateTimer); S.push = null; }
   if (S.mqtt) { try { S.mqtt.close(); } catch {} S.mqtt = null; }
   clearInterval(S.mqttFlushTimer); S.mqttFlushTimer = null;
   clearTimeout(S.mqttWatchdog); S.mqttWatchdog = null;
@@ -2312,9 +2463,12 @@ function startDemo() {
 
       const lapNow = Math.floor(c.dist) + 1;
       if (lapNow > c.lap && c.dist > 0) {
-        const crossT = simT;
+        // the line was crossed partway through this 6s tick: back off by the overshoot,
+        // or every lap would be a whole number of ticks (all 1:30.000 / 1:36.000)
+        const crossT = simT - (c.dist - Math.floor(c.dist)) * lapTime;
         if (c.lap >= 1) {
-          batch.laps.push({ driver_number: c.n, lap_number: c.lap, lap_duration: crossT - c.lastCross, date_start: iso() });
+          batch.laps.push({ driver_number: c.n, lap_number: c.lap, lap_duration: +(crossT - c.lastCross).toFixed(3),
+                            date_start: new Date(t0 + c.lastCross * 1000).toISOString() });
           c.tyreAge++;
         }
         c.lastCross = crossT;
@@ -2558,7 +2712,10 @@ setInterval(updateWakeLock, 5000);
 document.addEventListener("visibilitychange", () => {
   updateWakeLock();
   // only REST-polled sessions need the nudge; during push sessions REST is often blocked
-  if (document.visibilityState === "visible" && S.mode === "live" && S.transport === "poll") pollTick().catch(() => {});
+  if (document.visibilityState === "visible" && S.mode === "live") {
+    if (S.transport === "poll") pollTick().catch(() => {});
+    else if (S.transport === "mqtt") reconnectPushNow();   // the OS may have killed the socket while hidden
+  }
 });
 
 /* boot */

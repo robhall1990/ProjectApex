@@ -23,6 +23,7 @@ const BASE = `http://localhost:${PORT}`;
 const SHOT = process.env.SHOT_DIR || mkdtempSync(join(tmpdir(), "apex-verify-"));
 const failures = [];
 const pageErrors = [];
+const mock = async path => (await fetch(BASE + path)).json();   // mock broker state + failure injection
 const check = (name, cond, detail = "") => {
   console.log(`${cond ? "  ok " : "FAIL "} ${name}${detail ? ` — ${detail}` : ""}`);
   if (!cond) failures.push(name);
@@ -115,6 +116,29 @@ try {
   await page.selectOption("#h2hB", { index: 5 });
   await page.waitForTimeout(300);
   check("h2h: manual pick sticks", await page.inputValue("#h2hB") !== pairB);
+
+  /* rendering: nothing rebuilt when nothing changed; rows updated in place when it did */
+  const churn = await page.evaluate(async () => {
+    const tbody = document.querySelector("#board tbody");
+    const second = tbody.children[1];
+    let mutations = 0;
+    const mo = new MutationObserver(list => { mutations += list.length; });
+    mo.observe(tbody, { childList: true, subtree: true, characterData: true, attributes: true });
+    const draws0 = trace.draws;
+    for (let i = 0; i < 5; i++) render();
+    await new Promise(r => setTimeout(r, 0));
+    const idle = mutations, idleDraws = trace.draws - draws0;
+    // fresh data for P2: its row element must survive (a tap landing mid-update still counts)
+    const n = +second.dataset.n;
+    ingest({ intervals: [{ driver_number: n, gap_to_leader: 9.999, interval: 0.123, date: new Date().toISOString() }] });
+    render();
+    await new Promise(r => setTimeout(r, 0));
+    mo.disconnect();
+    return { idle, idleDraws, kept: second.isConnected && tbody.children[1] === second, updated: second.textContent.includes("+0.123") };
+  });
+  check("render: no DOM changes when nothing changed", churn.idle === 0, `${churn.idle} mutations`);
+  check("render: race trace not redrawn when nothing changed", churn.idleDraws === 0, `${churn.idleDraws} redraws`);
+  check("render: rows updated in place, not replaced", churn.kept && churn.updated);
 
   /* scrubbing */
   const lapBefore = await page.textContent("#chipLap").catch(() => "");
@@ -283,11 +307,58 @@ try {
   check("mqtt: push-only start fills board", await page.locator("#board tbody tr").count() === 6);
   check("mqtt: session learned from stream", /Race/.test(await page.textContent("#boardTitle")), await page.textContent("#boardTitle"));
 
+  /* ---- 1e. live push robustness: split frames, drops, refused logins, token rotation ---- */
+  let st = await mock("/__mock/state");
+  check("push: stream decoded through split WebSocket frames",
+    st.framesSplit > 0 && await page.locator("#board tbody tr").count() === 6, `${st.framesSplit} split sends`);
+
+  // network blip: the broker drops every connection; the app must recover on its own
+  const connectsBefore = st.connects;
+  await mock("/__mock/drop-mqtt");
+  await page.waitForTimeout(250);
+  check("push: drop shows reconnecting", ((await page.textContent("#chipSync")) || "").includes("reconnecting"),
+    (await page.textContent("#chipSync")) || "");
+  await page.waitForTimeout(3500);
+  st = await mock("/__mock/state");
+  const health = await page.evaluate(() => ({ state: S.push?.state, transport: S.transport, age: Date.now() - S.lastDataAt }));
+  check("push: reconnects by itself after a drop",
+    st.connects > connectsBefore && health.state === "live" && health.transport === "mqtt", JSON.stringify(health));
+  check("push: data flowing again after reconnect", health.age < 3000, `${health.age}ms since last data`);
+
+  // the broker refuses the token (expired or revoked): drop it, sign in afresh, reconnect
+  await page.evaluate(() => { of1.user = "test@example.com"; of1.pass = "correct-horse"; });
+  const signinsBefore = (await mock("/__mock/state")).tokenRequests;
+  await mock("/__mock/refuse-next?n=1");
+  await mock("/__mock/drop-mqtt");
+  await page.waitForTimeout(5000);
+  st = await mock("/__mock/state");
+  const afterRefusal = await page.evaluate(() => ({ state: S.push?.state, tok: of1.token }));
+  check("push: refused token triggers a fresh sign-in and reconnect",
+    st.tokenRequests > signinsBefore && afterRefusal.state === "live" && st.lastPassword === afterRefusal.tok,
+    `${st.tokenRequests - signinsBefore} sign-in(s), state ${afterRefusal.state}`);
+
+  // token rotation: shortly before the token expires, reconnect with a fresh one
+  await mock("/__mock/token-ttl?s=125");                // expires 2m05s out -> rotation due in ~5s
+  await page.evaluate(() => { of1.token = ""; of1.exp = 0; reconnectPushNow(true); });
+  await page.waitForTimeout(1500);
+  const r1 = await mock("/__mock/state");
+  await page.waitForTimeout(6500);
+  await mock("/__mock/token-ttl?s=1800");
+  const r2 = await mock("/__mock/state");
+  check("push: rotates to a fresh token before expiry",
+    r2.tokenRequests > r1.tokenRequests && r2.connects > r1.connects && r2.lastPassword !== r1.lastPassword,
+    `${r2.tokenRequests - r1.tokenRequests} new token(s), ${r2.connects - r1.connects} reconnect(s)`);
+  check("push: still live after rotation", await page.evaluate(() => S.push?.state === "live"));
+
   /* ---- 2. demo mode (full synthetic pipeline) ---- */
   await page.click("#btnDemo");
   await page.waitForTimeout(20000);
   check("demo: mode chip = DEMO", (await page.textContent("#chipMode")).trim() === "DEMO");
   check("demo: full 22-car grid on the board", await page.locator("#board tbody tr").count() === 22);
+  const demoLaps = await page.$$eval("#board tbody tr td:nth-child(5)", tds =>
+    tds.map(t => t.textContent.trim()).filter(t => /\d:\d\d\.\d{3}/.test(t)));
+  check("demo: lap times aren't quantised to whole ticks",
+    demoLaps.length > 0 && demoLaps.some(t => !/\.000$/.test(t)), demoLaps.slice(0, 3).join(" "));
   const demoRadio = await page.locator("#radioList .radio-row").count();
   check("demo: scripted radio appears", demoRadio > 0, `${demoRadio} rows`);
   if (demoRadio) {
