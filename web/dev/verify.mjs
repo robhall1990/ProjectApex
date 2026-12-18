@@ -81,6 +81,7 @@ try {
   check("replay: replay bar shown", await page.isVisible("#replaybar"));
   check("replay: race trace shown", await page.isVisible("#traceCard"));
   check("replay: gap ladder shown", await page.isVisible("#ladderCard"));
+  check("ribbon: hidden after the chequered flag", !(await page.isVisible("#ribbonCard")));
   const wx = await page.isVisible("#chipWx") ? await page.textContent("#chipWx") : "";
   check("replay: weather chip populated", /trk/.test(wx), wx.trim());
 
@@ -146,6 +147,33 @@ try {
   await page.waitForTimeout(600);
   const lapAfter = await page.textContent("#chipLap").catch(() => "");
   check("replay: scrub changes lap chip", lapAfter !== lapBefore, `${lapBefore.trim()} → ${lapAfter.trim()}`);
+
+  /* unwrapped lap: every car placed around the lap, in race order behind the leader */
+  const rib = await page.evaluate(() => ribbon.layout.map(d => ({ pos: d.pos, frac: d.frac })));
+  check("ribbon: shown mid-race with the whole field", await page.isVisible("#ribbonCard") && rib.length === 6, `${rib.length} cars`);
+  const lead = rib.find(d => d.pos === 1)?.frac ?? 0;
+  const back = rib.sort((a, b) => a.pos - b.pos).map(d => (((lead - d.frac) % 1) + 1) % 1);
+  check("ribbon: field laid out in race order behind the leader",
+    back.every((v, i) => i === 0 || v >= back[i - 1] - 1e-9), back.map(v => v.toFixed(3)).join(" "));
+  const still = await page.evaluate(async () => {
+    const a = ribbon.layout.map(d => d.frac).join();
+    await new Promise(r => setTimeout(r, 400)); render();
+    return a === ribbon.layout.map(d => d.frac).join();
+  });
+  check("ribbon: still while replay is paused", still);
+
+  /* race trace: plotted from line-crossing times — lap 1 included even though
+     it has no lap time (as in real OpenF1 data); replay never shows a lap time
+     before the lap is finished */
+  const tr = await page.evaluate(() => ({ lapMin: trace.data?.lapMin, lapMax: trace.data?.lapMax }));
+  check("trace: lap 1 plotted despite no lap-1 time", tr.lapMin === 1, `laps ${tr.lapMin}–${tr.lapMax}`);
+  const leaks = await page.evaluate(() => {
+    let n = 0;
+    for (const m of S.laps.values()) for (const r of m.values())
+      if (num(r.lap_duration) && Date.parse(r.date_start) + r.lap_duration * 1000 > S.replay.t + 1) n++;
+    return n;
+  });
+  check("replay: no lap time shown before the lap ends", leaks === 0, `${leaks} early`);
 
   /* strategy panel appears mid-race (hidden after the chequered flag) */
   check("strategy: card visible mid-race", await page.isVisible("#stratCard"));
@@ -350,6 +378,14 @@ try {
     `${r2.tokenRequests - r1.tokenRequests} new token(s), ${r2.connects - r1.connects} reconnect(s)`);
   check("push: still live after rotation", await page.evaluate(() => S.push?.state === "live"));
 
+  // the mock broker's race is ~10 laps old when we join: laps 1–9 never arrive
+  await page.waitForFunction(() => trace.data && trace.data.series.length >= 2, null, { timeout: 30000 }).catch(() => {});
+  const midTrace = await page.evaluate(() => ({ min: trace.data?.lapMin, max: trace.data?.lapMax, n: trace.data?.series.length }));
+  check("trace: draws from a mid-race join", midTrace.n >= 2 && midTrace.min >= 9 && await page.isVisible("#traceCard"),
+    `${midTrace.n} series, laps ${midTrace.min}–${midTrace.max}`);
+  check("ribbon: live push places the whole field", await page.evaluate(() => ribbon.layout.length) === 6);
+  await page.screenshot({ path: `${SHOT}/push-midrace.png`, fullPage: true });
+
   /* ---- 2. demo mode (full synthetic pipeline) ---- */
   await page.click("#btnDemo");
   await page.waitForTimeout(20000);
@@ -357,6 +393,14 @@ try {
   check("demo: full 22-car grid on the board", await page.locator("#board tbody tr").count() === 22);
   const demoLaps = await page.$$eval("#board tbody tr td:nth-child(5)", tds =>
     tds.map(t => t.textContent.trim()).filter(t => /\d:\d\d\.\d{3}/.test(t)));
+  const moving = await page.evaluate(async () => {
+    const a = ribbon.layout.find(d => d.pos === 1)?.frac;
+    await new Promise(r => setTimeout(r, 700));
+    return { a, b: ribbon.layout.find(d => d.pos === 1)?.frac, cars: ribbon.layout.length };
+  });
+  check("ribbon: cars move between data updates", moving.a != null && moving.b != null && moving.a !== moving.b,
+    `${moving.a?.toFixed(4)} → ${moving.b?.toFixed(4)}`);
+  check("ribbon: demo places the full grid", moving.cars >= 20, `${moving.cars} cars`);
   check("demo: lap times aren't quantised to whole ticks",
     demoLaps.length > 0 && demoLaps.some(t => !/\.000$/.test(t)), demoLaps.slice(0, 3).join(" "));
   const demoRadio = await page.locator("#radioList .radio-row").count();

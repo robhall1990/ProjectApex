@@ -35,6 +35,7 @@ fully offline).
 | Panel | What it shows |
 |---|---|
 | **Timing board** | Position (with ▲▼ places gained/lost), gap to leader, interval, last lap (purple = session best, green = personal best), tyre compound + age, pit count. In practice/quali: best lap + delta ordering. Click any driver to follow them across every panel. |
+| **Unwrapped lap** | The lap laid flat, start/finish at both ends, with every car where it is right now — placed from timing (the leader's time since the line, everyone else their gap behind), so it works without GPS data. Cars glide between updates; lapped cars show hollow. Tap a car to follow it. |
 | **Track gaps** | The field laid out on a strip where distance = time gap (√ scale so battles stay readable). |
 | **Weather** | Track/air temperature and rain in the header, straight from the circuit. |
 | **Strategy** | Live pit-stop model: observed tyre degradation (s/lap), projected pit windows, and undercut reads — "NOR jumps VER in ~2 laps if he pits now". |
@@ -43,7 +44,7 @@ fully offline).
 | **Race intelligence** | Auto-detected battles, drivers closing in, tyre-offset threats, tyre cliffs, pit stops, overtakes, safety cars and flags. |
 | **Team radio 📻** | Every radio clip OpenF1 publishes, playable in place and tagged with driver + lap — hear the calls the broadcast never plays. Click a driver on the timing board to spotlight their messages. |
 | **✦ Ask Claude** | Sends the current timing snapshot to Claude for a strategist's read — responses stream in live as Claude writes. Every intelligence-feed event has a ✦ button: *explain this* in plain language. When the chequered flag drops on a live/demo race, Claude writes an automatic race report. Needs your own Anthropic API key (Settings ⚙︎). |
-| **Race trace** | Every driver's gap to the leader's average pace, lap by lap — the chart that shows the *whole* race shape. Hover for per-lap gaps. |
+| **Race trace** | Every driver's gap to the leader's average pace, lap by lap — the chart that shows the *whole* race shape. Built from line-crossing times, so it starts from whichever lap you joined on and copes with OpenF1's missing lap-1 times. Hover for per-lap gaps. |
 | **Replay** | Any completed session back to 2023: scrub, play at 1×–120×. Great for testing before a race weekend. |
 | **Demo** | Fully synthetic 30-lap race through the real pipeline — works offline. |
 

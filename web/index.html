@@ -113,6 +113,7 @@
 
   /* Gap ladder */
   #ladder { width: 100%; height: auto; display: block; }
+  #ribbon { width: 100%; height: 112px; display: block; cursor: pointer; }
 
   /* Insights */
   .feed { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow-y: auto; }
@@ -247,6 +248,11 @@
     </select>
     <input type="range" id="scrub" min="0" max="1000" value="1000">
     <span class="time" id="replayTime"></span>
+  </div>
+
+  <div class="card" id="ribbonCard" style="display:none">
+    <h2>Unwrapped lap <span class="right" style="color:var(--muted)">start/finish at both ends · tap a car</span></h2>
+    <canvas id="ribbon" aria-label="Every car's position around the lap"></canvas>
   </div>
 
   <div class="grid">
@@ -530,6 +536,7 @@ const S = {
   aiBusy: false, aiTimer: null,
   epoch: 0,                        // bumped on every mode/session switch; stale async work bails
   dataVersion: 0,                  // bumped by every ingest/reset; lets renderers skip unchanged redraws
+  clock: { dataT: 0, wallT: 0 },   // newest data timestamp seen, and when (performance.now) it arrived
 };
 
 function resetData() {
@@ -542,6 +549,7 @@ function resetData() {
     weather: null, firstPos: new Map(), focus: null,
     h2hA: null, h2hB: null, h2hManual: false,
     insights: [], seenInsightKeys: new Map(), cursors: {}, pollCount: 0, backoff: 0, lastDataAt: 0,
+    clock: { dataT: 0, wallT: 0 },
   });
   S.dataVersion++;
   stopRadioPlayback();
@@ -721,8 +729,15 @@ function ensureDriver(n) {
   S.drivers.set(n, knownDriver(n) || { driver_number: n, name_acronym: "#" + n });
 }
 
+function noteDataTime(t) {
+  if (isFinite(t) && t > S.clock.dataT) { S.clock.dataT = t; S.clock.wallT = performance.now(); }
+}
+
 function ingest(batch, opts = {}) {
   S.dataVersion++;
+  for (const r of batch.intervals || []) noteDataTime(Date.parse(r.date));
+  for (const r of batch.position || []) noteDataTime(Date.parse(r.date));
+  for (const r of batch.laps || []) noteDataTime(Date.parse(r.date_start) + (num(r.lap_duration) || 0) * 1000);
   const silent = !!opts.silent;   // replay backfill: skip insight generation
   if (batch.drivers) for (const d of batch.drivers) {
     const prev = S.drivers.get(d.driver_number);
@@ -1025,6 +1040,7 @@ function render() {
   const rows = computeRows();
   renderBoard(rows);
   renderLadder(rows);
+  renderRibbon(rows);
   renderStrategy(rows);
   renderTrace();
   renderH2H(rows);
@@ -1185,10 +1201,27 @@ function renderLadder(rows) {
   setHTML($("#ladder"), svg);
 }
 
-/* Race trace */
+/* When each lap ended, per driver, as absolute ms: the lap's start plus its
+   duration, or failing that the next lap's start (OpenF1 often has no time for
+   lap 1, which starts from the grid). Only crossings at or before `T` count. */
+function lapEnds(n, T = Infinity) {
+  const m = S.laps.get(n), ends = new Map();
+  if (!m) return ends;
+  for (const r of m.values()) {
+    const start = Date.parse(r.date_start), d = num(r.lap_duration);
+    if (isFinite(start) && d && start + d * 1000 <= T) ends.set(r.lap_number, start + d * 1000);
+    if (isFinite(start) && r.lap_number > 1 && start <= T && !ends.has(r.lap_number - 1)) ends.set(r.lap_number - 1, start);
+  }
+  return ends;
+}
+
+/* Race trace — each car's lap-by-lap gap to the leader's average pace.
+   Plotted from absolute line-crossing times rather than summed lap times, so
+   a series can start at whatever lap we first saw (joining a race already
+   under way) and a missing lap time doesn't end the line. */
 const trace = { data: null, hoverLap: null, sig: "", draws: 0 };
 function traceSeries() {
-  if (!S.isRace || S.maxLap < 3) return null;
+  if (!S.isRace) return null;
   // leader via the same ranking the board uses (position data may be absent on push)
   const leaderN = [...S.latestPos.entries()].find(([, p]) => p === 1)?.[0]
     ?? computeRows().find(r => r.pos === 1)?.n;
@@ -1198,19 +1231,21 @@ function traceSeries() {
   const leaderTimes = [...lm.values()].map(r => num(r.lap_duration)).filter(Boolean).sort((a, b) => a - b);
   if (leaderTimes.length < 2) return null;
   const ref = leaderTimes[Math.floor(leaderTimes.length / 2)]; // median leader lap
+  // anchor: the leader's earliest crossing we know of sits at zero
+  const leaderEnds = lapEnds(leaderN);
+  if (!leaderEnds.size) return null;
+  const l0 = Math.min(...leaderEnds.keys());
+  const C = leaderEnds.get(l0) - ref * 1000 * l0;
   const series = [];
-  for (const [n, m] of S.laps) {
-    let cum = 0; const pts = [];
-    for (let l = 1; l <= S.maxLap; l++) {
-      const r = m.get(l);
-      const d = r ? num(r.lap_duration) : null;
-      if (d == null) break;
-      cum += d;
-      pts.push({ lap: l, v: ref * l - cum });   // positive = ahead of reference pace
-    }
-    if (pts.length >= 2) series.push({ n, pts });
+  let lapMin = Infinity, lapMax = -Infinity;
+  for (const n of S.laps.keys()) {
+    const pts = [...lapEnds(n).entries()].sort((a, b) => a[0] - b[0])
+      .map(([lap, t]) => ({ lap, v: ref * lap - (t - C) / 1000 }));   // positive = ahead of reference pace
+    if (pts.length < 2) continue;
+    series.push({ n, pts });
+    lapMin = Math.min(lapMin, pts[0].lap); lapMax = Math.max(lapMax, pts[pts.length - 1].lap);
   }
-  return series.length >= 2 ? { series, ref } : null;
+  return series.length >= 2 && lapMax > lapMin ? { series, ref, lapMin, lapMax } : null;
 }
 
 function renderTrace() {
@@ -1237,7 +1272,8 @@ function renderTrace() {
   const q = f => sorted[Math.min(sorted.length - 1, Math.floor(f * sorted.length))];
   let vmin = q(0.02) - 3, vmax = Math.min(q(1) + 2, q(0.5) + Math.max(30, (q(0.98) - q(0.5)) * 1.15));
   if (vmax - vmin < 10) { vmax += 5; vmin -= 5; }
-  const xOf = lap => padL + (w - padL - padR) * (lap - 1) / Math.max(1, S.maxLap - 1);
+  const lo = data.lapMin, hi = data.lapMax;
+  const xOf = lap => padL + (w - padL - padR) * (lap - lo) / Math.max(1, hi - lo);
   const yOf = v => padT + (h - padT - padB) * (1 - (v - vmin) / (vmax - vmin));
 
   // grid
@@ -1251,8 +1287,8 @@ function renderTrace() {
     ctx.fillStyle = "#66707e"; ctx.fillText((v > 0 ? "+" : "") + v + "s", padL - 6, yOf(v));
   }
   ctx.textAlign = "center"; ctx.textBaseline = "top";
-  const lapStep = S.maxLap > 40 ? 10 : 5;
-  for (let l = lapStep; l <= S.maxLap; l += lapStep) {
+  const lapStep = hi - lo > 40 ? 10 : 5;
+  for (let l = Math.max(lapStep, Math.ceil(lo / lapStep) * lapStep); l <= hi; l += lapStep) {
     ctx.fillStyle = "#66707e"; ctx.fillText("L" + l, xOf(l), h - padB + 6);
   }
 
@@ -1305,7 +1341,7 @@ function renderTrace() {
   }
   ctx.globalAlpha = 1;
 
-  trace.geom = { padL, padR, padT, padB, w, h, vmin, vmax, xOf, yOf };
+  trace.geom = { padL, padR, padT, padB, w, h, vmin, vmax, xOf, yOf, lo, hi };
   trace.draws++;
 }
 
@@ -1314,8 +1350,8 @@ $("#trace").addEventListener("mousemove", e => {
   const rect = e.currentTarget.getBoundingClientRect();
   const x = e.clientX - rect.left;
   const g = trace.geom;
-  const lap = Math.round(1 + (x - g.padL) / Math.max(1, g.w - g.padL - g.padR) * (S.maxLap - 1));
-  if (lap < 1 || lap > S.maxLap) { hideTraceTip(); return; }
+  const lap = Math.round(g.lo + (x - g.padL) / Math.max(1, g.w - g.padL - g.padR) * (g.hi - g.lo));
+  if (lap < g.lo || lap > g.hi) { hideTraceTip(); return; }
   trace.hoverLap = lap;
   renderTrace();
   const at = trace.data.series
@@ -1329,6 +1365,171 @@ $("#trace").addEventListener("mousemove", e => {
 });
 $("#trace").addEventListener("mouseleave", hideTraceTip);
 function hideTraceTip() { $("#traceTip").style.display = "none"; if (trace.hoverLap != null) { trace.hoverLap = null; renderTrace(); } }
+
+/* ============================== unwrapped lap ==============================
+   The lap laid flat — start/finish at both ends — with every car where it is
+   right now. Placed from timing, not GPS: the leader's progress is the time
+   since they last crossed the line over their typical lap, and every other car
+   sits its gap-to-leader behind (a 3s gap is about 3s of track at the leader's
+   pace). Lapped cars are chained from the car ahead by their interval. Between
+   data updates the picture runs on the session clock, so the cars glide. */
+const ribbon = { layout: [], rows: [], raf: 0, lastDraw: 0, hits: [] };
+
+/* The session's clock in ms — where the race "is" right now. Replay: the
+   playhead, advanced smoothly between playback ticks. Demo: the simulator's
+   clock. Live: the newest data timestamp plus the wall time since it arrived
+   (capped), which also absorbs the feed's few-second delay. */
+function sessionNow() {
+  const R = S.replay;
+  if (S.mode === "replay" && R) {
+    if (!R.playing || !R.tickWall) return R.t;
+    const speed = parseFloat($("#selSpeed").value) || 1;
+    return Math.min(R.t1, R.t + Math.min(400, performance.now() - R.tickWall) * speed);
+  }
+  if (S.mode === "demo" && S.demo?.clock) return S.demo.clock();
+  if (S.clock.dataT) return S.clock.dataT + Math.min(10000, performance.now() - S.clock.wallT);
+  return Date.now();
+}
+
+/* A driver's typical lap: the median of their last six timed, non-out laps. */
+function refLapSec(n) {
+  const m = S.laps.get(n);
+  if (!m) return null;
+  const ds = [...m.values()].filter(r => num(r.lap_duration) && !r.is_pit_out_lap)
+    .sort((a, b) => a.lap_number - b.lap_number).slice(-6).map(r => r.lap_duration).sort((a, b) => a - b);
+  return ds.length ? ds[Math.floor(ds.length / 2)] : null;
+}
+
+function ribbonLayout(rows, T) {
+  if (!S.isRace || S.chequered) return null;
+  const cls = rows.filter(r => r.pos < 99);
+  if (cls.length < 2) return null;
+  const leader = cls[0];
+  const L = refLapSec(leader.n), ends = lapEnds(leader.n, T);
+  if (!L || !ends.size) return null;
+  const crossed = Math.max(...ends.values());
+  const f1 = Math.min(0.999, Math.max(0, (T - crossed) / 1000 / L));
+  const out = [{ n: leader.n, pos: leader.pos, frac: f1, lapped: false }];
+  let prev = 0;
+  for (const r of cls.slice(1)) {
+    let behind = null;
+    if (typeof r.gap === "number") behind = r.gap;
+    else if (typeof r.interval === "number") behind = prev + r.interval;   // lapped: chain from the car ahead
+    if (behind == null) continue;
+    prev = behind;
+    const along = f1 - behind / L;                                            // < 0: still finishing the previous lap
+    out.push({ n: r.n, pos: r.pos, frac: ((along % 1) + 1) % 1, lapped: typeof r.gap === "string" && /LAP/i.test(r.gap) });
+  }
+  // sector boundaries from the leader's latest lap that has sector times
+  let sectors = null;
+  const lm = S.laps.get(leader.n);
+  if (lm) for (const r of [...lm.values()].sort((a, b) => b.lap_number - a.lap_number)) {
+    const s1 = num(r.duration_sector_1), s2 = num(r.duration_sector_2), d = num(r.lap_duration);
+    if (s1 && s2 && d) { sectors = [s1 / d, (s1 + s2) / d]; break; }
+  }
+  return out.length >= 2 ? { cars: out, sectors } : null;
+}
+
+function drawRibbon(lay) {
+  const card = $("#ribbonCard");
+  ribbon.layout = lay ? lay.cars : [];
+  if (!lay) { if (card.style.display !== "none") card.style.display = "none"; return; }
+  if (card.style.display === "none") card.style.display = "";
+  const cv = $("#ribbon"), dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const padL = 26, padR = 26, y0 = h - 30;
+  const X = f => padL + (w - padL - padR) * f;
+
+  // the track, with chequered start/finish blocks at both ends
+  ctx.lineCap = "round"; ctx.lineWidth = 8; ctx.strokeStyle = "rgba(255,255,255,0.10)";
+  ctx.beginPath(); ctx.moveTo(X(0), y0); ctx.lineTo(X(1), y0); ctx.stroke();
+  for (const x of [X(0), X(1)]) {
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) {
+      ctx.fillStyle = (i + j) % 2 ? "#e8ecf3" : "#0b0e14";
+      ctx.fillRect(x - 4 + j * 4, y0 - 8 + i * 4, 4, 4);
+    }
+  }
+  ctx.font = "10px ui-monospace, Menlo, monospace"; ctx.fillStyle = "#66707e"; ctx.textBaseline = "top";
+  ctx.textAlign = "left"; ctx.fillText("S/F", X(0) - 8, y0 + 12);
+  ctx.textAlign = "right"; ctx.fillText("S/F →", X(1) + 10, y0 + 12);
+  if (lay.sectors) {
+    ctx.strokeStyle = "rgba(255,255,255,0.22)"; ctx.lineWidth = 1;
+    ctx.textAlign = "center";
+    const bounds = [0, ...lay.sectors, 1];
+    lay.sectors.forEach(f => { ctx.beginPath(); ctx.moveTo(X(f), y0 - 9); ctx.lineTo(X(f), y0 + 9); ctx.stroke(); });
+    for (let i = 0; i < 3; i++) ctx.fillText("S" + (i + 1), X((bounds[i] + bounds[i + 1]) / 2), y0 + 12);
+  }
+
+  // cars: labels stacked into lanes so neighbours don't collide; the focused
+  // car and the leader are drawn last so they sit on top
+  const cars = [...lay.cars].sort((a, b) => a.frac - b.frac);
+  const laneLast = [-1e9, -1e9, -1e9, -1e9];
+  const placed = cars.map(c => {
+    const x = X(c.frac);
+    let lane = laneLast.findIndex(lx => x - lx >= 30);
+    // a tight pack (a phone, the opening lap) can't label everyone: the leader
+    // and the followed car always get one, the rest keep their dot
+    if (lane < 0 && (c.pos === 1 || c.n === S.focus)) lane = laneLast.indexOf(Math.min(...laneLast));
+    if (lane >= 0) laneLast[lane] = x;
+    return { c, x, ly: lane >= 0 ? y0 - 18 - lane * 14 : null };
+  });
+  placed.sort((a, b) => (a.c.n === S.focus) - (b.c.n === S.focus) || (a.c.pos === 1) - (b.c.pos === 1));
+  ribbon.hits = [];
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  for (const { c, x, ly } of placed) {
+    const d = S.drivers.get(c.n) || {};
+    const col = teamColor(d.team_colour);
+    const focused = S.focus === c.n, dim = S.focus != null && !focused;
+    ctx.globalAlpha = dim ? 0.3 : 1;
+    if (ly != null) {
+      ctx.strokeStyle = "rgba(255,255,255,0.16)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, ly + 3); ctx.lineTo(x, y0 - 7); ctx.stroke();
+    }
+    const r = focused || c.pos === 1 ? 7.5 : 6;
+    ctx.beginPath(); ctx.arc(x, y0, r, 0, Math.PI * 2);
+    if (c.lapped) { ctx.fillStyle = "#0b0e14"; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.stroke(); }
+    else {
+      ctx.fillStyle = col; ctx.fill();
+      ctx.strokeStyle = focused || c.pos === 1 ? "#e8ecf3" : "#0b0e14"; ctx.lineWidth = 2; ctx.stroke();
+    }
+    if (ly != null) {
+      ctx.font = (c.pos === 1 ? "800 " : "700 ") + "11px system-ui, sans-serif";
+      ctx.fillStyle = "#e8ecf3";
+      ctx.fillText(tla(c.n) + (c.lapped ? " +1L" : ""), x, ly);
+    }
+    ribbon.hits.push({ n: c.n, x, y: y0 });
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* Static data draws once per render; while the race is moving, a frame loop
+   (~30fps, paused when the tab is hidden) keeps the cars travelling. */
+function ribbonMoving() {
+  return (S.mode === "demo" && !!S.demo) || (S.mode === "replay" && !!S.replay?.playing)
+    || (S.mode === "live" && !!S.lastDataAt && Date.now() - S.lastDataAt < 30000);
+}
+function renderRibbon(rows) {
+  ribbon.rows = rows;
+  drawRibbon(ribbonLayout(rows, sessionNow()));
+  if (ribbonMoving() && ribbon.layout.length && !ribbon.raf) ribbon.raf = requestAnimationFrame(ribbonTick);
+}
+function ribbonTick(ts) {
+  ribbon.raf = 0;
+  if (!ribbonMoving() || document.hidden || !ribbon.layout.length) return;
+  if (ts - ribbon.lastDraw >= 33) { ribbon.lastDraw = ts; drawRibbon(ribbonLayout(ribbon.rows, sessionNow())); }
+  ribbon.raf = requestAnimationFrame(ribbonTick);
+}
+$("#ribbon").addEventListener("click", e => {
+  const rect = e.currentTarget.getBoundingClientRect();
+  const x = e.clientX - rect.left, y = e.clientY - rect.top;
+  let best = null, bd = 18;
+  for (const hit of ribbon.hits) { const d = Math.hypot(hit.x - x, hit.y - y); if (d < bd) { bd = d; best = hit; } }
+  if (best) { S.focus = S.focus === best.n ? null : best.n; render(); }
+});
 
 /* ============================== head to head ============================== */
 let h2hOptionsSig = "";
@@ -2335,7 +2536,16 @@ async function startReplay(sessionKey, ep) {
   const push = (arr, type, dateField) => { for (const r of arr) { const t = Date.parse(r[dateField] || r.date); if (isFinite(t)) log.push({ t, type, r }); } };
   push(data.intervals, "intervals", "date");
   push(data.position, "position", "date");
-  push(data.laps, "laps", "date_start");
+  // Play laps back the way they arrive live: a bare row when the lap starts
+  // (the lap counter moves on) and the full row, with its times, when it ends.
+  // date_start is the lap's *start*, so scheduling the full row there would
+  // show every lap time a lap before it was set.
+  for (const r of data.laps) {
+    const start = Date.parse(r.date_start), d = num(r.lap_duration);
+    if (!isFinite(start)) continue;
+    log.push({ t: start, type: "laps", r: { driver_number: r.driver_number, lap_number: r.lap_number, date_start: r.date_start, is_pit_out_lap: r.is_pit_out_lap } });
+    if (d) log.push({ t: start + d * 1000, type: "laps", r });
+  }
   push(data.pit, "pit", "date");
   push(data.race_control, "race_control", "date");
   push(data.weather, "weather", "date");
@@ -2365,7 +2575,7 @@ function seekReplay(t) {
   while (R.ptr < R.log.length && R.log[R.ptr].t <= t) { const e = R.log[R.ptr++]; batch[e.type].push(e.r); }
   const backfill = (t - R.t0) < 1000 || batch.position.length + batch.laps.length > 400;
   ingest(batch, { silent: backfill });
-  R.tCur = t; R.t = t;
+  R.tCur = t; R.t = t; R.tickWall = performance.now();
   $("#scrub").value = Math.round(1000 * (t - R.t0) / Math.max(1, R.t1 - R.t0));
   $("#replayTime").textContent = fmtClock(t - R.t0) + " / " + fmtClock(R.t1 - R.t0);
   render();
@@ -2443,13 +2653,14 @@ function startDemo() {
   ingest({ stints: cars.map(c => ({ driver_number: c.n, stint_number: 1, compound: c.compound, lap_start: 1, tyre_age_at_start: 0 })) });
 
   let simT = 0;                              // seconds of race time
+  let tickWall = performance.now();          // when simT last advanced
   const DEG = { SOFT: 0.065, MEDIUM: 0.038, HARD: 0.022 };
   const iso = () => new Date(t0 + simT * 1000).toISOString();
 
   function tick() {
     if (S.mode !== "demo") return;
     const dt = 6;                            // 6 race-seconds per real second
-    simT += dt;
+    simT += dt; tickWall = performance.now();
     const batch = { intervals: [], position: [], laps: [], pit: [], race_control: [], stints: [], team_radio: [] };
     const radioSay = (n, text) => batch.team_radio.push({ driver_number: n, date: iso(), demo_text: text, recording_url: null });
 
@@ -2519,7 +2730,9 @@ function startDemo() {
     if (S.chequered) { clearInterval(S.demo.timer); toast("Demo race complete 🏁"); }
   }
 
-  S.demo = { timer: setInterval(tick, 1000) };
+  // the simulator's clock, advanced smoothly between its once-a-second ticks
+  S.demo = { timer: setInterval(tick, 1000),
+             clock: () => t0 + (simT + Math.min(1, (performance.now() - tickWall) / 1000) * 6) * 1000 };
   render();
   toast("Demo race started — synthetic data, real pipeline");
 }
@@ -2677,7 +2890,7 @@ $("#btnSaveSettings").addEventListener("click", () => {
   toast("Settings saved");
 });
 
-window.addEventListener("resize", () => renderTrace());
+window.addEventListener("resize", () => { renderTrace(); renderRibbon(ribbon.rows); });
 
 /* clock + freshness chips tick every second during live running */
 setInterval(() => {
