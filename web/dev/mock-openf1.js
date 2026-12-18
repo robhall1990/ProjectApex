@@ -60,8 +60,10 @@ function liveRows(resource) {
       c.dist += 5 / c.base;
       const lapNow = Math.floor(c.dist) + 1;
       if (lapNow > c.lap && c.dist > 0) {
-        if (c.lap >= 1) out.laps.push({ driver_number: c.n, lap_number: c.lap, lap_duration: +(t - c.lastCross).toFixed(3), date_start: isoL(t), session_key: LIVE.key });
-        c.lastCross = t; c.lap = lapNow;
+        // OpenF1 conventions: date_start is the lap's *start*, and lap 1 (from the grid) has no time
+        const crossT = t - (c.dist - Math.floor(c.dist)) * c.base;
+        if (c.lap >= 1) out.laps.push({ driver_number: c.n, lap_number: c.lap, lap_duration: c.lap === 1 ? null : +(crossT - c.lastCross).toFixed(3), date_start: isoL(c.lastCross), session_key: LIVE.key });
+        c.lastCross = crossT; c.lap = lapNow;
       }
     }
     const order = [...cars].sort((a, b) => b.dist - a.dist);
@@ -108,8 +110,10 @@ function build() {
       c.dist += 5 / lapTime;
       const lapNow = Math.floor(c.dist) + 1;
       if (lapNow > c.lap && c.dist > 0) {
-        if (c.lap >= 1) DB.laps.push({ driver_number: c.n, lap_number: c.lap, lap_duration: +(t - c.lastCross).toFixed(3), date_start: iso(t), session_key: 77002 });
-        c.lastCross = t; c.lap = lapNow;
+        // OpenF1 conventions: date_start is the lap's *start*, and lap 1 (from the grid) has no time
+        const crossT = t - (c.dist - Math.floor(c.dist)) * lapTime;
+        if (c.lap >= 1) DB.laps.push({ driver_number: c.n, lap_number: c.lap, lap_duration: c.lap === 1 ? null : +(crossT - c.lastCross).toFixed(3), date_start: iso(c.lastCross), session_key: 77002 });
+        c.lastCross = crossT; c.lap = lapNow;
         if (!c.pitted && c.lap === 7) {
           c.pitted = true; c.dist -= 21 / lapTime;
           DB.pit.push({ driver_number: c.n, lap_number: c.lap, pit_duration: 2.4, date: iso(t), session_key: 77002 });
@@ -287,6 +291,9 @@ const mqttLenBytes = n => { const o = []; do { let d = n % 128; n = Math.floor(n
 const MOCK = { tokenRequests: 0, tokenTtl: 1800 };
 const BROKER = {
   sockets: new Set(), subs: new Set(), timer: null, t: 0, nextId: 1,
+  // timestamps run on the simulated race clock (10x real time), as the real
+  // feed's do on the real one; started so the clock reads ~now once warmed up
+  t0: Date.now() - 900 * 1000,
   connects: 0, lastPassword: null, refuseNext: 0, framesSplit: 0,
   // lastPos seeded to the running order: like joining a race already in progress,
   // a subscriber sees no position messages until someone actually changes place
@@ -306,15 +313,19 @@ function sendChunked(socket, packets) {
   for (let i = 0; i < all.length; i += FRAME_CHUNK) socket.write(wsFrame(all.subarray(i, i + FRAME_CHUNK)));
 }
 
+const simDate = t => new Date(BROKER.t0 + t * 1000).toISOString();
+
 function brokerTick() {
-  const B = BROKER, now = new Date().toISOString(), pk = [];
+  const B = BROKER, pk = [];
   B.t += 5;
+  const now = simDate(B.t);
   for (const c of B.cars) {
     c.dist += 5 / c.base;
     const lapNow = Math.floor(c.dist) + 1;
     if (lapNow > c.lap && c.dist > 0) {
-      if (c.lap >= 1) pk.push(mqttPublishPacket("v1/laps", { driver_number: c.n, lap_number: c.lap, lap_duration: +(B.t - c.lastCross).toFixed(3), date_start: now, session_key: LIVE.key }));
-      c.lastCross = B.t; c.lap = lapNow;
+      const crossT = B.t - (c.dist - Math.floor(c.dist)) * c.base;
+      if (c.lap >= 1) pk.push(mqttPublishPacket("v1/laps", { driver_number: c.n, lap_number: c.lap, lap_duration: c.lap === 1 ? null : +(crossT - c.lastCross).toFixed(3), date_start: simDate(c.lastCross), session_key: LIVE.key }));
+      c.lastCross = crossT; c.lap = lapNow;
     }
   }
   const order = [...B.cars].sort((a, b) => b.dist - a.dist);
@@ -329,6 +340,10 @@ function brokerTick() {
   });
   for (const sock of B.subs) sendChunked(sock, pk);
 }
+
+// The race is ~10 laps old before any client connects: a push client always
+// joins mid-race and never sees laps 1-9, exactly like opening the app mid-GP.
+for (let i = 0; i < 180; i++) brokerTick();
 
 /* CONNECT payload: client id, [will topic + message], [username], [password]. */
 function parseConnect(p) {
