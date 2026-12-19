@@ -689,7 +689,7 @@ try {
       S.flag = keep; render(); return min;
     });
     const gear2 = await page.locator("#btnSettings").boundingBox();
-    check(`mobile: session name readable with a flag out at ${w}px`, worst >= 85 && gear2.x + gear2.width <= w, `${worst.toFixed(0)}px`);
+    check(`mobile: session name readable with a flag out at ${w}px`, worst >= 100 && gear2.x + gear2.width <= w, `${worst.toFixed(0)}px`);
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await tab("strategy");

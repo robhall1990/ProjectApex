@@ -395,6 +395,7 @@
   @media (max-width: 379px) {
     .brand { display: none; }                    /* the smallest phones: the session name needs the room */
     header { column-gap: 6px; }
+    body.flagged #chipLap .tot { display: none; }  /* a flag is out: "L21" alone, so the session name stays readable */
   }
   @media (min-width: 900px) { #gapMode { display: none; } }
   @media (max-width: 899px) { body:not([data-race]) #gapMode { display: none; } }
@@ -1347,7 +1348,7 @@ function renderHeader() {
   const qi = qualiInfo();
   if (S.isRace && S.maxLap > 0) {
     lapChip.style.display = "";
-    setHTML(lapChip, `<span class="full">Lap </span><span class="short">L</span>${S.maxLap}${S.totalLaps ? " / " + S.totalLaps : ""}${S.chequered ? '<span class="full"> · finished</span>' : ""}`);
+    setHTML(lapChip, `<span class="full">Lap </span><span class="short">L</span>${S.maxLap}${S.totalLaps ? `<span class="tot"> / ${S.totalLaps}</span>` : ""}${S.chequered ? '<span class="full"> · finished</span>' : ""}`);
   } else if (qi) {
     lapChip.style.display = "";
     setHTML(lapChip, `Q${qi.active + 1}` + (qi.cutN != null ? `<span class="full"> · cut P${qi.cutN}</span>` : ""));
