@@ -181,6 +181,24 @@
   .insight.prio-3 { border-color: rgba(255,122,122,0.55); }
   .insight.prio-2 { border-color: rgba(255,181,71,0.45); }
 
+  .ai-meta { font-size: 11px; color: var(--muted); font-family: var(--mono); margin-right: 8px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .ci-list { display: flex; flex-direction: column; gap: 8px; }
+  .ci { border: 1px solid rgba(201,162,255,0.35); border-left: 3px solid var(--purple); background: rgba(201,162,255,0.05); border-radius: 10px; padding: 10px 12px; }
+  .ci.conf-low { border-left-color: var(--muted); }
+  .ci.pending .ci-claim { color: var(--muted); font-weight: 500; }
+  .ci-claim { font-weight: 700; font-size: 14px; line-height: 1.35; }
+  .ci-ev { font-family: var(--mono); font-size: 12px; color: var(--ink2); margin-top: 4px; }
+  .ci-so { font-size: 13px; margin-top: 4px; }
+  .ci-so::before { content: "→ "; color: var(--purple); }
+  .ci-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 6px; font-size: 11px; color: var(--muted); font-family: var(--mono); }
+  .ci-conf { text-transform: uppercase; letter-spacing: 0.06em; }
+  .ci-pred { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; color: var(--ink2); }
+  .ci-pred.right { border-color: rgba(52,199,89,0.6); color: #5fd38a; }
+  .ci-pred.wrong { border-color: rgba(255,122,122,0.6); color: #ff8a8a; }
+  .signals { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+  .signals summary { cursor: pointer; font-size: 12px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+  .signals[open] summary { margin-bottom: 8px; }
+  #aiEmpty { padding: 14px 4px; }
   .ai-card { border: 1px solid rgba(201,162,255,0.4); background: rgba(201,162,255,0.06); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
   .ai-card .hdr { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; }
   .ai-card .hdr b { color: var(--purple); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
@@ -494,12 +512,18 @@
       <div class="card" id="aiCard" data-tabs="race wide">
         <h2>Claude insights
           <span class="right">
-            <button class="btn" id="btnAsk" title="Ask Claude for a strategic read">✦ Ask Claude</button>
+            <span class="ai-meta" id="aiMeta"></span>
+            <button class="btn" id="btnAsk" title="Ask Claude what the numbers add up to">✦ Ask Claude</button>
           </span>
         </h2>
         <div id="aiFeed"></div>
-        <div class="feed" id="feed"></div>
-        <div class="empty" id="feedEmpty">Insights will appear here as the session unfolds.</div>
+        <div class="ci-list" id="aiList"></div>
+        <div class="empty" id="aiEmpty"></div>
+        <details class="signals" id="signals">
+          <summary>Live signals <span id="signalsCount"></span></summary>
+          <div class="feed" id="feed"></div>
+          <div class="empty" id="feedEmpty">Battles, closing gaps and undercut windows appear here as the race runs.</div>
+        </details>
       </div>
       <div class="card" id="momentsCard" data-tabs="race wide" style="display:none">
         <h2>Key moments
@@ -604,7 +628,7 @@
   </div>
   <div class="field row">
     <input type="checkbox" id="inAutoAI" style="width:auto">
-    <label for="inAutoAI" style="margin:0">Auto-ask Claude every ~2½ min during live sessions</label>
+    <label for="inAutoAI" style="margin:0">Let Claude weigh in when something changes the race (live and demo)</label>
   </div>
   <div class="field">
     <label for="inPoll">Live polling interval (seconds)</label>
@@ -799,7 +823,6 @@ function resetData() {
   });
   S.dataVersion++;
   stopRadioPlayback();
-  $("#aiFeed").innerHTML = "";
 }
 
 function stopEngines() {
@@ -1281,7 +1304,7 @@ function render() {
   renderTrace();
   renderH2H(rows);
   renderFeed();
-  renderMoments();
+  renderMoments(); renderAI();
   renderRadio();
   const trackShown = ["#ribbonCard", "#ladderCard", "#traceCard", "#h2hCard"].some(id => $(id).style.display !== "none");
   $("#trackEmpty").style.display = trackShown ? "none" : "";
@@ -1970,6 +1993,7 @@ function sessionClockLabel() {
 function renderFeed() {
   const feed = $("#feed");
   $("#feedEmpty").style.display = S.insights.length ? "none" : "block";
+  setHTML($("#signalsCount"), S.insights.length ? `(${Math.min(18, S.insights.length)})` : "");
   setHTML(feed, S.insights.slice(0, 18).map((i, idx) => `
     <div class="insight prio-${i.prio}">
       <div class="ico">${i.icon}</div>
@@ -1978,6 +2002,7 @@ function renderFeed() {
     </div>`).join(""));
 }
 
+$("#signals").querySelector("summary").addEventListener("click", () => { $("#signals").dataset.touched = "1"; });
 $("#feed").addEventListener("click", e => {
   const btn = e.target.closest(".explain");
   if (btn) explainInsight(parseInt(btn.dataset.i, 10));
@@ -2065,12 +2090,16 @@ function stintCleanLaps(n) {
     .filter(r => r.lap_number >= (st.lap_start || 1) && num(r.lap_duration) && !r.is_pit_out_lap)
     .sort((a, b) => a.lap_number - b.lap_number);
   if (rows.length < 4) return null;
-  const med = rows.map(r => r.lap_duration).sort((a, b) => a - b)[Math.floor(rows.length / 2)];
-  const clean = rows.filter(r => r.lap_duration < med + 5);
+  // against the stint's best lap, not its median: a safety car can fill half a short stint
+  const best = Math.min(...rows.map(r => r.lap_duration));
+  const clean = rows.filter(r => r.lap_duration <= best * 1.035);
   return clean.length >= 4 ? clean : null;
 }
 
-/* Tyre degradation as the least-squares slope of lap time vs lap number (s/lap). */
+/* Tyre degradation as the least-squares slope of lap time vs lap number (s/lap),
+   plus the time the car gains each lap from burning fuel — otherwise a car's
+   laps get quicker as it lightens and the tyres look like they're improving. */
+const FUEL_GAIN = 0.05;   // s/lap: ~1.6 kg burnt a lap × ~0.03 s/kg
 function degradation(n) {
   const pts = stintCleanLaps(n);
   if (!pts) return null;
@@ -2078,7 +2107,7 @@ function degradation(n) {
   const my = pts.reduce((a, r) => a + r.lap_duration, 0) / pts.length;
   let sxy = 0, sxx = 0;
   for (const r of pts) { sxy += (r.lap_number - mx) * (r.lap_duration - my); sxx += (r.lap_number - mx) ** 2; }
-  return sxx ? sxy / sxx : null;
+  return sxx ? sxy / sxx + FUEL_GAIN : null;
 }
 
 /* Projected pit window in race laps: nominal compound life scaled by how the
@@ -2740,7 +2769,7 @@ function runDetectors() {
     }
   }
 }
-setInterval(() => { if (S.mode === "live" || S.mode === "demo") { runDetectors(); } }, 10000);
+setInterval(() => { if (S.mode === "live" || S.mode === "demo") { runDetectors(); autoInsightTick(); } }, 10000);
 
 /* ============================== Claude insights ============================== */
 function avgRecentPace(n, k = 3) {
@@ -2751,6 +2780,109 @@ function avgRecentPace(n, k = 3) {
     .sort((a, b) => a.lap_number - b.lap_number)
     .slice(-k).map(r => r.lap_duration);
   return ds.length === k ? ds.reduce((a, b) => a + b, 0) / k : null;
+}
+
+/* ---------- derived numbers for Claude: what the tower can't show at a glance ---------- */
+
+/* Representative pace: the last k laps that look like racing laps — no out-laps,
+   nothing slower than 104% of this driver's recent median (pit, SC and VSC laps). */
+function cleanPace(n, k = 3) {
+  const m = S.laps.get(n);
+  if (!m) return null;
+  const timed = [...m.values()].filter(r => num(r.lap_duration) && !r.is_pit_out_lap)
+    .sort((a, b) => a.lap_number - b.lap_number).slice(-12);
+  if (timed.length < 2) return null;
+  const sorted = timed.map(r => r.lap_duration).sort((a, b) => a - b);
+  const med = sorted[Math.floor(sorted.length / 2)];
+  const ok = timed.filter(r => r.lap_duration <= med * 1.04).slice(-k).map(r => r.lap_duration);
+  return ok.length >= Math.min(2, k) ? ok.reduce((a, b) => a + b, 0) / ok.length : null;
+}
+const byTla = code => { for (const [n, d] of S.drivers) if (d.name_acronym === String(code || "").toUpperCase()) return n; return null; };
+const median = a => { const s = a.filter(x => x != null).sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
+
+/* Does this car still owe a stop? Dry races need two compounds; beyond that, a
+   car whose tyres won't reach the flag at their projected life owes one too. */
+function stopOwed(n, lapsLeft) {
+  const st = S.stints.get(n) || [];
+  const comps = new Set(st.map(s => s.compound).filter(c => c && c !== "UNKNOWN"));
+  const wet = [...comps].some(c => c === "INTERMEDIATE" || c === "WET");
+  if (!wet && comps.size === 1 && lapsLeft > 0) return "must use a second compound";
+  const w = pitWindow(n), t = tyreInfo(n);
+  if (w && t.age != null && lapsLeft > (w.eff - t.age) + 2) return `tyres ~${Math.max(0, w.eff - t.age)} laps from the end of their life, ${lapsLeft} to go`;
+  return null;
+}
+
+function analysisPack() {
+  if (!S.isRace || S.chequered || S.maxLap < 2) return "";
+  const rows = computeRows().filter(r => r.pos < 99 && !r.out);
+  const lapsLeft = S.totalLaps ? Math.max(0, S.totalLaps - S.maxLap) : null;
+  const neutral = S.flag === "SC" || S.flag === "VSC";
+  const loss = neutral ? Math.round(PIT_LOSS * (S.flag === "SC" ? 0.45 : 0.6)) : PIT_LOSS;
+  const L = [];
+  L.push(`DERIVED NUMBERS (computed by the app from live timing; lap ${S.maxLap}${S.totalLaps ? ` of ${S.totalLaps}, ${lapsLeft} to go` : ""})`);
+  L.push(`Pit loss now ~${loss}s${neutral ? ` (${S.flag} running — normally ${PIT_LOSS}s)` : ""}. "Pace" = mean of the last 3 clean laps (pit/SC laps removed).`);
+
+  // pace by compound: what the field is actually doing on each tyre
+  const byC = new Map();
+  for (const r of rows) {
+    const c = r.tyre.compound; if (!c) continue;
+    if (!byC.has(c)) byC.set(c, []);
+    byC.get(c).push({ pace: cleanPace(r.n), age: r.tyre.age, deg: degradation(r.n) });
+  }
+  if (byC.size) {
+    L.push("", "Pace by compound (cars on it now: median pace, median age, median deg):");
+    for (const [c, a] of byC) {
+      const p = median(a.map(x => x.pace)), age = median(a.map(x => x.age)), dg = median(a.map(x => x.deg));
+      L.push(`- ${c}: ${a.length} cars, ${p ? fmtLap(p) : "n/a"}, age ${age ?? "?"}, deg ${dg != null ? (dg >= 0 ? "+" : "") + dg.toFixed(3) + "s/lap" : "n/a"}`);
+    }
+  }
+
+  // per car
+  L.push("", "Per car (top 12): int = gap to car ahead; close = change in that gap per lap over ~3 laps (negative = catching).");
+  const top = rows.slice(0, 12);
+  top.forEach((r, i) => {
+    const bits = [`P${r.pos} ${tla(r.n)}`];
+    const ahead = i > 0 ? top[i - 1] : null;
+    if (ahead && typeof r.interval === "number") {
+      const tr = intervalTrend(r.n, 3);
+      const rate = tr ? tr.change / tr.laps : null;
+      let s = `int ${r.interval.toFixed(1)}s`;
+      if (rate != null) {
+        s += ` close ${rate >= 0 ? "+" : ""}${rate.toFixed(2)}s/lap`;
+        if (rate < -0.05 && r.interval > 1) s += ` → within 1s of ${tla(ahead.n)} ~L${S.maxLap + Math.ceil((r.interval - 1) / -rate)}`;
+      }
+      bits.push(s);
+    } else if (typeof r.gap === "string") bits.push(r.gap.toLowerCase());
+    const st = S.stints.get(r.n) || [];
+    bits.push(`${r.tyre.compound || "?"} age ${r.tyre.age ?? "?"} (stint ${st.length || 1}, stops ${r.pits})`);
+    const p = cleanPace(r.n), pa = ahead ? cleanPace(ahead.n) : null;
+    if (p) bits.push(`pace ${fmtLap(p)}${pa ? ` (${p - pa >= 0 ? "+" : ""}${(p - pa).toFixed(2)}s/lap vs car ahead)` : ""}`);
+    const dg = degradation(r.n);
+    if (dg != null) bits.push(`deg ${dg >= 0 ? "+" : ""}${dg.toFixed(3)}s/lap`);
+    const w = pitWindow(r.n);
+    if (w && lapsLeft != null) {
+      const left = Math.max(0, w.eff - (r.tyre.age ?? 0));
+      bits.push(`tyre life left ~${left} laps${lapsLeft <= left ? " (reaches the flag)" : ""}`);
+    }
+    const rj = pitRejoin({ ...r, gap: r.gap }, rows);
+    if (rj && r.pos <= 12) bits.push(`pit now → P${rj.pos}${rj.ahead ? ` behind ${tla(rj.ahead.r.n)} by ${(rj.at - rj.ahead.g).toFixed(1)}s` : ""}${rj.behind ? `, ahead of ${tla(rj.behind.r.n)} by ${(rj.behind.g - rj.at).toFixed(1)}s` : ""}`);
+    const owe = lapsLeft != null ? stopOwed(r.n, lapsLeft) : null;
+    if (owe) bits.push(`OWES A STOP (${owe})`);
+    L.push("- " + bits.join(" | "));
+  });
+
+  // net order: everyone who owes a stop pays the pit loss
+  if (lapsLeft != null) {
+    const net = rows.filter(r => r.pos === 1 || typeof r.gap === "number")
+      .map(r => ({ r, g: (r.pos === 1 ? 0 : r.gap) + (stopOwed(r.n, lapsLeft) ? loss : 0) }))
+      .sort((a, b) => a.g - b.g).slice(0, 12);
+    const moved = net.map((x, i) => ({ ...x, netPos: i + 1 })).filter(x => x.netPos !== x.r.pos);
+    if (moved.length) {
+      L.push("", "Net order once every owed stop is taken (gap + pit loss for each car that owes one):");
+      L.push(net.map((x, i) => `${i + 1}. ${tla(x.r.n)}${x.r.pos !== i + 1 ? ` (now P${x.r.pos})` : ""}`).join(", "));
+    }
+  }
+  return L.join("\n");
 }
 
 function buildBrief() {
@@ -2841,16 +2973,19 @@ const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-sonnet-5-5"]);
    against max_tokens, so the cap is generous (output length is set by the
    prompt, and only tokens actually generated are billed). Effort is "low":
    these are short live-commentary reads, where speed beats depth. */
-async function callClaude({ userText, label = "Claude", maxTokens = 16000, auto = false }) {
-  if (S.aiBusy) { if (!auto) toast("Claude is already thinking…"); return; }
+async function callClaude({ userText, label = "Claude", maxTokens = 16000, auto = false,
+                            system = AI_SYSTEM, effort = "low", format = null, card: wantCard = true, onStart = null }) {
+  if (S.aiBusy) { if (!auto) toast("Claude is already thinking…"); return null; }
   if (!cfg.anthropicKey) {
     if (!auto) { $("#settings").showModal(); toast("Add your Anthropic API key to enable Claude insights"); }
-    return;
+    return null;
   }
-  if (!S.session && S.mode !== "demo") { if (!auto) toast("Load a session first"); return; }
+  if (!S.session && S.mode !== "demo") { if (!auto) toast("Load a session first"); return null; }
   S.aiBusy = true;
   const btn = $("#btnAsk"); btn.disabled = true; btn.textContent = "✦ Thinking…";
-  const card = makeAICard(label, cfg.model);
+  const card = wantCard ? makeAICard(label, cfg.model)
+    : { setBody() {}, done() {}, remove() {} };            // structured answers render themselves
+  onStart?.();
   try {
     const model = cfg.model;
     const headers = {
@@ -2863,8 +2998,8 @@ async function callClaude({ userText, label = "Claude", maxTokens = 16000, auto 
       model,
       max_tokens: maxTokens,
       stream: true,
-      output_config: { effort: "low" },
-      system: AI_SYSTEM,
+      output_config: format ? { effort, format: { type: "json_schema", schema: format } } : { effort },
+      system,
       messages: [{ role: "user", content: userText }],
     };
     if (FALLBACK_MODELS.has(model)) {
@@ -2903,18 +3038,21 @@ async function callClaude({ userText, label = "Claude", maxTokens = 16000, auto 
       }
     }
     if (stop === "refusal") throw new Error("Claude declined this request.");
+    if (stop === "max_tokens" && format) throw new Error("ran out of room before finishing — try again.");
     text = text.trim();
     if (text) card.done(text); else card.remove();
+    return text;
   } catch (e) {
     card.remove();
     if (!auto) toast("Claude: " + e.message, 6000);
+    return null;
   } finally {
     S.aiBusy = false; btn.disabled = false; btn.textContent = "✦ Ask Claude";
   }
 }
 
 function askClaude(auto = false) {
-  return callClaude({ userText: buildBrief(), auto });
+  return askInsights(auto);
 }
 
 /* "Explain this" — expand a single intelligence-feed event for the viewer. */
@@ -2929,13 +3067,18 @@ function explainInsight(i) {
 }
 
 /* Auto race report when the flag drops (live/demo, key present). */
-function raceReport() {
+function raceReport(tries = 0) {
   if (!S.chequered || !S.isRace) return;
+  // a lap-by-lap read may still be streaming in: wait for it rather than lose the report
+  if (S.aiBusy) { if (tries < 30) setTimeout(() => raceReport(tries + 1), 2000); return; }
   return callClaude({
     label: "Race report",
     auto: true,
     userText: buildBrief() +
-      "\n\nThe race just finished. Write a short race report: the winner and how the race was won, the strategy call(s) that decided it, the best battle, and one standout drive. 4–6 punchy markdown bullets.",
+      "\n\nThe race just finished. The viewer has watched it and has the key moments list, so don't recount what happened. " +
+      "Explain why it turned out this way: the decision or pace difference that settled the win (with the numbers), " +
+      "who gained or lost most from strategy versus pure pace, and one drive that was better than its result looks. " +
+      "3–5 punchy markdown bullets, each one a conclusion with its evidence.",
   });
 }
 
@@ -2952,13 +3095,206 @@ function mdLite(text) {
   return out;
 }
 
-function armAutoAI() {
-  clearInterval(S.aiTimer); S.aiTimer = null;
-  if (cfg.autoAI && cfg.anthropicKey) {
-    S.aiTimer = setInterval(() => {
-      if ((S.mode === "live" || S.mode === "demo") && !S.chequered && S.maxLap >= 2) askClaude(true);
-    }, 150000);
+/* ---------- Claude insights: conclusions, not commentary ---------- */
+const INSIGHT_SYSTEM = `You are the race strategist on a pit wall, briefing a knowledgeable fan.
+They can already see the timing tower (positions, gaps, tyres, pit stops) and a list of what has happened.
+Never repeat any of that back to them. Tell them what the numbers imply that they can't see at a glance.
+
+An insight is a non-obvious conclusion you reach by combining numbers. For example:
+- projecting a closing rate to the lap a car gets within one second, or the lap it runs out of race;
+- whose tyres won't reach the flag at their degradation, and what that forces;
+- who is really ahead once owed pit stops are paid for (the net order), and who is running a different race to the one the tower shows;
+- whether stopping now or in a few laps wins, from the rejoin gap and the fresh-tyre pace;
+- which compound is actually faster on this track today, and what that does to the remaining strategies;
+- who a safety car helps or hurts, and by how much.
+
+Not an insight: a position, gap, pass, pit stop or flag on its own; generic lines ("tyre management will be key");
+anything already stated in one line of the data without an implication added.
+
+Rules
+- Do the arithmetic from the DERIVED NUMBERS and show it briefly in evidence, e.g. "1.8s, closing 0.45s/lap → inside 1s by L23".
+- claim: one sentence, at most 20 words, concrete (names, laps, seconds). evidence: at most 25 words. so_what: at most 20 words, what it means for the result or what to watch.
+- confidence: "high" only if the conclusion survives normal noise; "low" if it rests on assumptions (pit-loss estimate, two laps of data, tyre-life guesses).
+- At most 3 insights, best first. Return an empty list when nothing clears the bar: silence beats filler.
+- Your earlier insights are listed. Don't repeat one unless its numbers have materially changed; then say what changed.
+- Add a prediction only when an insight implies a checkable outcome you'd bet on:
+  ahead_by_lap (driver is ahead of other at the end of lap N), pits_by_lap (driver makes a pit stop by the end of lap N),
+  finish_ahead (driver finishes ahead of other). Three-letter driver codes. Otherwise kind "none", driver and other "" and lap 0.
+  Predictions are scored and the record is shown to the viewer.
+- Radio: quoted lines are transcripts; unquoted entries are untranscribed audio — the timing of radio bursts is still a signal.
+- 2026 rules: no DRS — within one second the following car gets Overtake Mode (extra electrical power). 22 cars; qualifying
+  drops six in Q1 and six in Q2. A dry race requires two different compounds.
+- In qualifying or practice, the same bar applies: e.g. the time needed to escape the drop zone given track evolution, who is sandbagging.`;
+
+const INSIGHT_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["insights"],
+  properties: {
+    insights: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false,
+        required: ["claim", "evidence", "so_what", "confidence", "drivers", "prediction"],
+        properties: {
+          claim: { type: "string" }, evidence: { type: "string" }, so_what: { type: "string" },
+          confidence: { type: "string", enum: ["low", "medium", "high"] },
+          drivers: { type: "array", items: { type: "string" } },
+          prediction: {
+            type: "object", additionalProperties: false, required: ["kind", "driver", "other", "lap"],
+            properties: {
+              kind: { type: "string", enum: ["none", "ahead_by_lap", "pits_by_lap", "finish_ahead"] },
+              driver: { type: "string" }, other: { type: "string" }, lap: { type: "integer" },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+/* Lives outside S so a replay scrub (which rebuilds S) keeps what Claude said. */
+const AI = { sid: null, items: [], checks: [], lastAsk: null, seen: new Set(), seq: 0 };
+const aiSid = () => `${S.mode === "demo" ? "demo" : "of1"}:${S.session?.session_key ?? "-"}`;
+function aiReset() {
+  Object.assign(AI, { sid: aiSid(), items: [], checks: [], lastAsk: null, seen: new Set() });
+  AI.seq++;
+  const f = $("#aiFeed"); if (f) f.innerHTML = "";
+}
+
+/* Score a prediction against the data we have now — recomputed every render,
+   so it stays right whichever way a replay is scrubbed. */
+function lapEndTime(lap) {
+  let t = null;
+  for (const m of S.laps.values()) {
+    const r = m.get(lap + 1); const ts = r ? Date.parse(r.date_start) : NaN;
+    if (isFinite(ts) && (t == null || ts < t)) t = ts;
   }
+  return t;
+}
+function predictionStatus(it) {
+  const p = it.prediction;
+  if (!p || p.kind === "none") return null;
+  const a = byTla(p.driver), b = byTla(p.other);
+  if (a == null || (p.kind !== "pits_by_lap" && b == null)) return "void";
+  const finalPos = n => { const r = computeRows().find(x => x.n === n); return r && !r.out ? r.pos : 999; };
+  if (p.kind === "pits_by_lap") {
+    const hit = (S.pits.get(a) || []).some(x => Date.parse(x.date) > it.t && (x.lap_number ?? 0) <= p.lap);
+    if (hit) return "right";
+    return (S.maxLap > p.lap + 1 || S.chequered) ? "wrong" : "pending";
+  }
+  if (p.kind === "finish_ahead" || (S.chequered && S.maxLap <= p.lap)) {
+    if (!S.chequered) return "pending";
+    return finalPos(a) < finalPos(b) ? "right" : "wrong";
+  }
+  const t = lapEndTime(p.lap);
+  if (t == null) return "pending";
+  const pa = posAt(a, t + 2000), pb = posAt(b, t + 2000);
+  if (pa == null || pb == null) return "void";
+  return pa < pb ? "right" : "wrong";
+}
+function predictionText(p) {
+  if (!p || p.kind === "none") return "";
+  return p.kind === "pits_by_lap" ? `${p.driver} pits by L${p.lap}`
+    : p.kind === "finish_ahead" ? `${p.driver} finishes ahead of ${p.other}`
+    : `${p.driver} ahead of ${p.other} at the end of L${p.lap}`;
+}
+function trackRecord() {
+  let right = 0, wrong = 0;
+  for (const it of AI.items) { const s = predictionStatus(it); if (s === "right") right++; else if (s === "wrong") wrong++; }
+  return { right, wrong };
+}
+
+function aiHistoryText() {
+  const lines = [];
+  if (AI.items.length) {
+    lines.push("", "Your earlier insights (newest first) and how your predictions are doing:");
+    for (const it of AI.items.slice(0, 8)) {
+      const st = predictionStatus(it);
+      lines.push(`- L${it.lap}: ${it.claim}${it.prediction?.kind !== "none" ? ` [prediction: ${predictionText(it.prediction)} — ${st}]` : ""}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function renderAI() {
+  if (AI.sid !== aiSid()) aiReset();
+  const box = $("#aiList");
+  const rec = trackRecord();
+  const recTxt = rec.right + rec.wrong ? `Predictions ${rec.right}/${rec.right + rec.wrong}` : "";
+  const lastCheck = AI.checks[0];
+  setHTML($("#aiMeta"), [recTxt, lastCheck && lastCheck.empty ? `checked L${lastCheck.lap} · nothing new` : ""].filter(Boolean).map(esc).join(" · "));
+  setHTML(box, AI.items.slice(0, 8).map(it => {
+    const st = predictionStatus(it);
+    const pred = it.prediction && it.prediction.kind !== "none"
+      ? `<span class="ci-pred ${st || ""}" title="Claude's prediction">${st === "right" ? "✓" : st === "wrong" ? "✗" : st === "void" ? "–" : "⏳"} ${esc(predictionText(it.prediction))}</span>` : "";
+    return `<div class="ci conf-${esc(it.confidence)}">
+      <div class="ci-claim">${esc(it.claim)}</div>
+      <div class="ci-ev">${esc(it.evidence)}</div>
+      <div class="ci-so">${esc(it.so_what)}</div>
+      <div class="ci-meta"><span>L${it.lap}</span><span class="ci-conf">${esc(it.confidence)} confidence</span>${pred}</div>
+    </div>`;
+  }).join(""));
+  const hasKey = !!cfg.anthropicKey;
+  $("#aiEmpty").style.display = AI.items.length || S.aiBusy ? "none" : "";
+  const emptyTxt = !hasKey ? "Add your Anthropic API key in Settings ⚙︎ and Claude reads the race for you: what the gaps, tyres and strategies add up to, with predictions it gets scored on."
+    : !S.session && S.mode !== "demo" ? "Load a session, then ask Claude for its read."
+    : cfg.autoAI ? "Claude weighs in when something changes the race — or ask now."
+    : "Ask Claude for what the numbers add up to. (Turn on auto-ask in Settings to have it weigh in as the race changes.)";
+  if ($("#aiEmpty").textContent !== emptyTxt) $("#aiEmpty").textContent = emptyTxt;
+  const sig = $("#signals");
+  if (sig && !sig.dataset.touched) sig.open = !hasKey;
+}
+
+async function askInsights(auto = false, reason = "") {
+  if (AI.sid !== aiSid()) aiReset();
+  const seq = AI.seq, lap = S.maxLap, t = S.clock.dataT || Date.now();
+  const brief = buildBrief();
+  const pack = analysisPack();
+  const userText = [brief, pack && "\n" + pack, aiHistoryText(), reason ? `\nWhy you're being asked now: ${reason}` : "",
+    "\nGive your insights as JSON matching the schema."].filter(Boolean).join("\n");
+  AI.lastAsk = { lap, t, wall: Date.now() };
+  const pending = document.createElement("div");
+  pending.className = "ci pending";
+  pending.innerHTML = `<div class="ci-claim">✦ Claude is working through lap ${lap}…</div>`;
+  const out = await callClaude({
+    userText, auto, system: INSIGHT_SYSTEM, effort: "medium", format: INSIGHT_SCHEMA, card: false,
+    onStart: () => { $("#aiList").prepend(pending); $("#aiEmpty").style.display = "none"; },
+  });
+  pending.remove();
+  if (seq !== AI.seq || out == null) { renderAI(); return; }
+  let parsed = null;
+  try { parsed = JSON.parse(out); } catch { if (!auto) toast("Claude's answer didn't parse — try again."); renderAI(); return; }
+  const fresh = (parsed.insights || []).slice(0, 3).filter(x => x && x.claim && !AI.seen.has(x.claim));
+  for (const x of fresh.reverse()) {
+    AI.seen.add(x.claim);
+    AI.items.unshift({ ...x, lap, t, at: Date.now() });
+  }
+  AI.checks.unshift({ lap, empty: !fresh.length });
+  if (!fresh.length && !auto) toast("Claude: nothing non-obvious to add right now.");
+  renderAI();
+}
+
+/* When to ask on its own (auto-ask on, live or demo): after something that can
+   change the race — a flag, a lead change, a retirement (at most once a lap), a
+   stop near the front (at most every other lap) — otherwise every six laps. */
+const TRIGGER_KINDS = new Set(["flag", "lead", "retire", "undercut", "penalty"]);
+function autoInsightTick() {
+  if (!cfg.autoAI || !cfg.anthropicKey || S.aiBusy) return;
+  if (!(S.mode === "live" || S.mode === "demo") || !S.isRace || S.chequered || S.maxLap < 3) return;
+  if (AI.sid !== aiSid()) aiReset();
+  const last = AI.lastAsk;
+  if (last && S.maxLap <= last.lap) return;                               // at most once a lap
+  const gap = last ? S.maxLap - last.lap : 99;
+  const since = computeMoments().filter(m => (!last || m.t > last.t) && (
+    (m.major && TRIGGER_KINDS.has(m.kind)) ||                                    // flags, lead changes, retirements: now
+    (m.kind === "pit" && gap >= 2 && (posAt(m.n, m.t - 5000) ?? 99) <= 6)));    // a pit cycle: every other lap at most
+  if (since.length) return askInsights(true, since.slice(0, 3).map(m => `L${m.lap}: ${m.title}`).join("; "));
+  if (!last || S.maxLap - last.lap >= 6) return askInsights(true, last ? "periodic check" : "first read of the race");
+}
+
+function armAutoAI() {
+  // auto-ask is event-driven now (autoInsightTick); just refresh the empty-state copy
+  clearInterval(S.aiTimer); S.aiTimer = null;
+  renderAI();
 }
 
 /* ============================== session loading ============================== */
@@ -3446,8 +3782,16 @@ const DEMO_GRID = [
   [77, "BOT", "Valtteri Bottas",   "Cadillac",        "1E1E1E"],
 ];
 
+/* Seeded, so every demo is the same race: the script below is tuned to trigger
+   every feature, and a fixed race keeps the tests (and Claude's track record) fair. */
+function seededRandom(seed) {
+  return () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
 function startDemo() {
-  stopEngines(); resetData();
+  stopEngines(); resetData(); aiReset();
+  const rand = seededRandom(2026);
   S.mode = "demo";
   S.session = { session_name: "Demo Race", session_type: "Race", circuit_short_name: "Apex Park", country_name: "Demoland", year: new Date().getFullYear(), session_key: 0 };
   S.isRace = true; S.totalLaps = 30;
@@ -3462,7 +3806,7 @@ function startDemo() {
   const cars = DEMO_GRID.map(([n, tla_, name, team, colour], i) => {
     const first = 11 + (i * 7) % 10;
     return {
-      n, base: 92 + i * 0.2 + (n === 11 || n === 77 ? 2.2 : 0) + Math.random() * 0.25,
+      n, base: 92 + i * 0.2 + (n === 11 || n === 77 ? 2.2 : 0) + rand() * 0.25,
       dist: -i * 0.02,                      // grid stagger, in laps
       lastCross: 0, lap: 0,
       compound: i % 3 === 0 ? "MEDIUM" : "SOFT", tyreAge: 0, stintNo: 1,
@@ -3490,10 +3834,10 @@ function startDemo() {
     let aheadDist = null;                    // where the car in front got to this tick (safety-car queue)
     for (const c of cars.filter(c => !c.retired).sort((a, b) => b.dist - a.dist)) {
       let lapTime = c.base + DEG[c.compound] * c.tyreAge * (1 + c.tyreAge / 40)
-                  + Math.max(0, 30 - c.lap) * 0.07;   // fuel: ~2s a lap heavier at the start than the end
+                  + Math.max(0, 30 - c.lap) * 0.05;   // fuel: ~1.5s a lap heavier at the start than the end
       // scripted battle: NOR pressures VER mid-race
       if (c.n === 1 && simT > 500 && simT < 1400) lapTime -= 0.55;
-      lapTime += (Math.random() - 0.5) * 0.5;
+      lapTime += (rand() - 0.5) * 0.5;
       if (race.vsc) lapTime *= 1.35;
       if (race.sc) {
         // behind the safety car the field closes up: no slower than SC pace,
@@ -3523,7 +3867,7 @@ function startDemo() {
 
         if (c.stops.length && c.lap === c.stops[0] + 1) {
           c.stops.shift();
-          const stop = 20 + Math.random() * 4;
+          const stop = 20 + rand() * 4;
           c.dist -= stop / lapTime;                 // in laps: cheaper under a safety car, when laps are slow
           c.compound = c.stintNo >= 2 ? "SOFT" : c.compound === "SOFT" ? "MEDIUM" : "HARD";
           c.tyreAge = 0; c.stintNo++;
