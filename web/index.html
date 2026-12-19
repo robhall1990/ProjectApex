@@ -167,9 +167,19 @@
   .lead { color: var(--muted); }
   .up { color: var(--good); } .down { color: var(--bad); }
 
-  /* Gap ladder */
-  #ladder { width: 100%; height: auto; display: block; }
-  #ribbon { width: 100%; height: 112px; display: block; cursor: pointer; }
+  .lap-wrap { display: flex; align-items: center; gap: 24px; }
+  #ribbon { flex: 0 0 auto; width: 340px; height: 340px; display: block; cursor: pointer; }
+  .lap-side { flex: 1; min-width: 0; max-width: 440px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+  .tn-h { font-size: 11px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; margin-top: 6px; }
+  .tn-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+  .tn-pos { font-family: var(--cond); font-weight: 700; font-size: 15px; color: var(--ink2); min-width: 56px; }
+  .tn-car { font-family: var(--cond); font-weight: 700; font-size: 15px; border-left: 3px solid var(--c); padding-left: 4px; }
+  .tn-span { color: var(--muted); font-family: var(--mono); font-size: 11.5px; margin-left: auto; }
+  .tn-muted { color: var(--muted); }
+  @media (max-width: 699px) {
+    .lap-side { display: none; }
+    #ribbon { width: 100%; height: 280px; }
+  }
 
   /* ---------- Claude + insights ---------- */
   .feed { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow-y: auto; }
@@ -379,7 +389,6 @@
     table.board.race .c-pit { display: none; }
     table.board.race.gm-int .c-gap, table.board.race.gm-gap .c-int { display: none; }
     .kpi .v { font-size: 22px; }
-    #ladderCard { display: none !important; }    /* too small to read on a phone; the unwrapped lap covers it */
     .kpi .s { white-space: normal; }
   }
   @media (max-width: 379px) {
@@ -444,8 +453,11 @@
   </div>
 
   <div class="card" id="ribbonCard" data-tabs="timing track" style="display:none">
-    <h2>Unwrapped lap <span class="right" style="color:var(--muted)">S/F → S/F · tap a car</span></h2>
-    <canvas id="ribbon" aria-label="Every car's position around the lap"></canvas>
+    <h2>Track position <span class="right" style="color:var(--muted)">clockwise from S/F · tap a car</span></h2>
+    <div class="lap-wrap">
+      <canvas id="ribbon" aria-label="Every car's position around the lap, start/finish at the top, running clockwise"></canvas>
+      <div class="lap-side" id="lapSide"></div>
+    </div>
   </div>
 
   <div class="card story" id="storyCard" data-tabs="timing" style="display:none" aria-live="polite">
@@ -505,10 +517,6 @@
     </div>
 
     <div>
-      <div class="card" id="ladderCard" data-tabs="track" style="display:none">
-        <h2>Track gaps <span class="right" id="ladderScale"></span></h2>
-        <svg id="ladder" viewBox="0 0 1000 150" role="img" aria-label="Gaps to leader visualised on a strip"></svg>
-      </div>
       <div class="card" id="aiCard" data-tabs="race wide">
         <h2>Claude insights
           <span class="right">
@@ -1297,7 +1305,6 @@ function render() {
   const rows = computeRows();
   renderBoard(rows);
   renderStory(rows);
-  renderLadder(rows);
   renderRibbon(rows);
   renderPitWall(rows);
   renderStrategy(rows);
@@ -1306,7 +1313,7 @@ function render() {
   renderFeed();
   renderMoments(); renderAI();
   renderRadio();
-  const trackShown = ["#ribbonCard", "#ladderCard", "#traceCard", "#h2hCard"].some(id => $(id).style.display !== "none");
+  const trackShown = ["#ribbonCard", "#traceCard", "#h2hCard"].some(id => $(id).style.display !== "none");
   $("#trackEmpty").style.display = trackShown ? "none" : "";
 }
 
@@ -1459,46 +1466,6 @@ $("#board tbody").addEventListener("click", e => {
   render();
 });
 
-/* Gap ladder: position along the strip = √(gap / max gap), so midfield squabbles stay readable. */
-function renderLadder(rows) {
-  const card = $("#ladderCard");
-  if (!S.isRace) { card.style.display = "none"; return; }
-  const pts = rows.filter(r => r.pos < 99 && (r.pos === 1 || num(r.gap) != null));
-  if (pts.length < 3) { card.style.display = "none"; return; }
-  card.style.display = "";
-  const lapped = rows.filter(r => typeof r.gap === "string" && /L/.test(r.gap) && r.gap !== "LEADER");
-  const maxG = Math.max(5, ...pts.map(r => num(r.gap) || 0));
-  $("#ladderScale").textContent = `0s → ${Math.round(maxG)}s (√ scale)` + (lapped.length ? ` · ${lapped.length} lapped` : "");
-  const W = 1000, H = 150, padL = 26, padR = 40, y0 = 78;
-  const X = g => padL + (W - padL - padR) * Math.sqrt(Math.max(0, g) / maxG);
-  let svg = `<line x1="${padL}" y1="${y0}" x2="${W - padR}" y2="${y0}" stroke="rgba(255,255,255,0.15)" stroke-width="1"/>`;
-  for (const s of [0, 1, 2, 5, 10, 20, 40, 80]) {
-    if (s > maxG) break;
-    svg += `<line x1="${X(s)}" y1="${y0 - 5}" x2="${X(s)}" y2="${y0 + 5}" stroke="rgba(255,255,255,0.18)"/>
-            <text x="${X(s)}" y="${y0 + 22}" fill="#8a93a3" font-size="10" text-anchor="middle">${s}</text>`;
-  }
-  let lastX = -99, lane = 0;
-  for (const r of pts) {
-    const g = r.pos === 1 ? 0 : num(r.gap);
-    const x = X(g);
-    lane = (x - lastX < 34) ? (lane + 1) % 3 : 0;
-    lastX = x;
-    const d = S.drivers.get(r.n) || {};
-    const col = driverColour(d);
-    const yLab = lane === 0 ? y0 - 16 : lane === 1 ? y0 - 40 : y0 - 62;
-    const focused = S.focus === r.n;
-    const dim = S.focus != null && !focused;
-    svg += `<g opacity="${dim ? 0.3 : 1}"><title>P${r.pos} ${esc(tla(r.n))} ${r.pos === 1 ? "leader" : "+" + (num(r.gap) ?? 0).toFixed(1) + "s"}</title>
-      <line x1="${x}" y1="${yLab + 5}" x2="${x}" y2="${y0}" stroke="rgba(255,255,255,0.15)"/>
-      <circle cx="${x}" cy="${y0}" r="${focused ? 8 : 6.5}" fill="${col}" stroke="${focused ? "#eef1f6" : "#12151c"}" stroke-width="2"/>
-      <text x="${x}" y="${yLab}" fill="#eef1f6" font-size="13.5" font-weight="700" font-family="Barlow Condensed, system-ui, sans-serif" text-anchor="middle">${esc(tla(r.n))}</text></g>`;
-  }
-  setHTML($("#ladder"), svg);
-}
-
-/* When each lap ended, per driver, as absolute ms: the lap's start plus its
-   duration, or failing that the next lap's start (OpenF1 often has no time for
-   lap 1, which starts from the grid). Only crossings at or before `T` count. */
 function lapEnds(n, T = Infinity) {
   const m = S.laps.get(n), ends = new Map();
   if (!m) return ends;
@@ -1729,6 +1696,7 @@ function ribbonLayout(rows, T) {
   return out.length >= 2 ? { cars: out, sectors } : null;
 }
 
+const narrowMQ = window.matchMedia("(max-width: 699px)");
 function drawRibbon(lay) {
   const card = $("#ribbonCard");
   ribbon.layout = lay ? lay.cars : [];
@@ -1736,73 +1704,142 @@ function drawRibbon(lay) {
   if (card.style.display === "none") card.style.display = "";
   const cv = $("#ribbon"), dpr = window.devicePixelRatio || 1;
   const w = cv.clientWidth, h = cv.clientHeight;
+  if (!w || !h) return;
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const ctx = cv.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  const padL = 26, padR = 26, y0 = h - 30;
-  const X = f => padL + (w - padL - padR) * f;
 
-  // the track, with chequered start/finish blocks at both ends
-  ctx.lineCap = "round"; ctx.lineWidth = 8; ctx.strokeStyle = "rgba(255,255,255,0.10)";
-  ctx.beginPath(); ctx.moveTo(X(0), y0); ctx.lineTo(X(1), y0); ctx.stroke();
-  for (const x of [X(0), X(1)]) {
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) {
-      ctx.fillStyle = (i + j) % 2 ? "#eef1f6" : "#12151c";
-      ctx.fillRect(x - 4 + j * 4, y0 - 8 + i * 4, 4, 4);
-    }
+  // the lap as a circle: start/finish at 12 o'clock, cars run clockwise
+  const phone = narrowMQ.matches;                                     // same breakpoint that hides the side panel
+  const cx = w / 2, cy = h / 2;
+  const R = Math.max(40, Math.min(w, h) / 2 - (phone ? 32 : 38));
+  const ang = f => -Math.PI / 2 + f * Math.PI * 2;
+  const at = (f, r) => [cx + Math.cos(ang(f)) * r, cy + Math.sin(ang(f)) * r];
+  ribbon.geo = { cx, cy, R };
+
+  ctx.lineWidth = 10; ctx.strokeStyle = "rgba(255,255,255,0.09)";
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+  // chequered start/finish across the ring at the top
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) {
+    ctx.fillStyle = (i + j) % 2 ? "#eef1f6" : "#12151c";
+    ctx.fillRect(cx - 4 + j * 4, cy - R - 8 + i * 4, 4, 4);
   }
-  ctx.font = "10px ui-monospace, Menlo, monospace"; ctx.fillStyle = "#8a93a3"; ctx.textBaseline = "top";
-  ctx.textAlign = "left"; ctx.fillText("S/F", X(0) - 8, y0 + 12);
-  ctx.textAlign = "right"; ctx.fillText("S/F →", X(1) + 10, y0 + 12);
+  // which way round: a small arrowhead just past the line
+  const [ax, ay] = at(0.035, R + 12), a0 = ang(0.035) + Math.PI / 2;
+  ctx.fillStyle = "#5d6675";
+  ctx.beginPath();
+  ctx.moveTo(ax + Math.cos(a0) * 5, ay + Math.sin(a0) * 5);
+  ctx.lineTo(ax + Math.cos(a0 + 2.4) * 4, ay + Math.sin(a0 + 2.4) * 4);
+  ctx.lineTo(ax + Math.cos(a0 - 2.4) * 4, ay + Math.sin(a0 - 2.4) * 4);
+  ctx.fill();
+  ctx.font = "10px ui-monospace, Menlo, monospace"; ctx.fillStyle = "#8a93a3";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText("S/F", cx, cy - R + (phone ? 34 : 40));             // inside the inner label lane
   if (lay.sectors) {
     ctx.strokeStyle = "rgba(255,255,255,0.22)"; ctx.lineWidth = 1;
-    ctx.textAlign = "center";
     const bounds = [0, ...lay.sectors, 1];
-    lay.sectors.forEach(f => { ctx.beginPath(); ctx.moveTo(X(f), y0 - 9); ctx.lineTo(X(f), y0 + 9); ctx.stroke(); });
-    for (let i = 0; i < 3; i++) ctx.fillText("S" + (i + 1), X((bounds[i] + bounds[i + 1]) / 2), y0 + 12);
+    for (const f of lay.sectors) {
+      const [x1, y1] = at(f, R - 8), [x2, y2] = at(f, R + 8);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    }
+    if (!phone) for (let i = 0; i < 3; i++) {
+      const [x, y] = at((bounds[i] + bounds[i + 1]) / 2, R - 40);
+      ctx.fillText("S" + (i + 1), x, y);
+    }
   }
 
-  // cars: labels stacked into lanes so neighbours don't collide; the focused
-  // car and the leader are drawn last so they sit on top
-  const cars = [...lay.cars].sort((a, b) => a.frac - b.frac);
-  const laneLast = [-1e9, -1e9, -1e9, -1e9];
-  const placed = cars.map(c => {
-    const x = X(c.frac);
-    let lane = laneLast.findIndex(lx => x - lx >= 30);
-    // a tight pack (a phone, the opening lap) can't label everyone: the leader
-    // and the followed car always get one, the rest keep their dot
-    if (lane < 0 && (c.pos === 1 || c.n === S.focus)) lane = laneLast.indexOf(Math.min(...laneLast));
-    if (lane >= 0) laneLast[lane] = x;
-    return { c, x, ly: lane >= 0 ? y0 - 18 - lane * 15 : null };
-  });
-  placed.sort((a, b) => (a.c.n === S.focus) - (b.c.n === S.focus) || (a.c.pos === 1) - (b.c.pos === 1));
+  // the middle: lap count, the leader's last lap, the followed car's gap
+  const leadRow = (ribbon.rows || []).find(r => r.pos === 1);
+  const foc = S.focus != null ? (ribbon.rows || []).find(r => r.n === S.focus && r.pos < 99) : null;
+  ctx.fillStyle = "#8a93a3"; ctx.font = "600 11px system-ui, sans-serif";
+  ctx.fillText("LAP", cx, cy - (phone ? 30 : 38));
+  ctx.fillStyle = "#eef1f6"; ctx.font = `700 ${phone ? 30 : 40}px "Barlow Condensed", system-ui, sans-serif`;
+  ctx.fillText(`${S.maxLap}${S.totalLaps ? " / " + S.totalLaps : ""}`, cx, cy - (phone ? 8 : 10));
+  ctx.font = "11px ui-monospace, Menlo, monospace"; ctx.fillStyle = "#b6bdc9";
+  if (leadRow?.last) ctx.fillText(`${tla(leadRow.n)} ${fmtLap(leadRow.last)}`, cx, cy + (phone ? 16 : 20));
+  if (foc && foc.pos !== 1) {
+    ctx.fillStyle = "#ffb547";
+    ctx.fillText(`${tla(foc.n)} P${foc.pos} ${typeof foc.gap === "number" ? "+" + foc.gap.toFixed(1) + "s" : fmtGap(foc.gap)}`, cx, cy + (phone ? 32 : 38));
+  }
+
+  // labels: two lanes, outside and inside the ring. Wide screens label
+  // everyone who fits; a phone labels the leader, the followed car and the
+  // cars either side of it.
+  const byPos = [...lay.cars].sort((a, b) => a.pos - b.pos);
+  const anchor = S.focus != null && lay.cars.some(c => c.n === S.focus) ? S.focus : byPos[0].n;
+  const ai = byPos.findIndex(c => c.n === anchor);
+  const keyCars = new Set([byPos[0].n, anchor, byPos[ai - 1]?.n, byPos[ai + 1]?.n].filter(x => x != null));
+  const order = [...byPos].sort((a, b) => (b.n === S.focus) - (a.n === S.focus) || (b.pos === 1) - (a.pos === 1) || keyCars.has(b.n) - keyCars.has(a.n) || a.pos - b.pos);
+  const lanes = [{ r: R + (phone ? 19 : 22), used: [] }, { r: R - (phone ? 19 : 22), used: [] }];
+  const label = new Map();
+  for (const c of order) {
+    if (phone && !keyCars.has(c.n)) continue;
+    for (const ln of lanes) {
+      const need = 30 / ln.r;                                                        // radians a label needs
+      const ok = ln.used.every(u => { const d = Math.abs(u - c.frac) * Math.PI * 2; return Math.min(d, Math.PI * 2 - d) >= need; });
+      if (ok) { ln.used.push(c.frac); label.set(c.n, ln.r); break; }
+    }
+  }
+  ribbon.labels = [...label.keys()];
+
+  const draw = [...lay.cars].sort((a, b) => (a.n === S.focus) - (b.n === S.focus) || (a.pos === 1) - (b.pos === 1) || b.pos - a.pos);
   ribbon.hits = [];
-  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
-  for (const { c, x, ly } of placed) {
+  for (const c of draw) {
     const d = S.drivers.get(c.n) || {};
     const col = driverColour(d);
-    const focused = S.focus === c.n, dim = S.focus != null && !focused;
-    ctx.globalAlpha = dim ? 0.3 : 1;
-    if (ly != null) {
-      ctx.strokeStyle = "rgba(255,255,255,0.16)"; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(x, ly + 3); ctx.lineTo(x, y0 - 7); ctx.stroke();
+    const focused = S.focus === c.n, dim = S.focus != null && !focused && !keyCars.has(c.n);
+    const [x, y] = at(c.frac, R);
+    ctx.globalAlpha = dim ? 0.35 : 1;
+    const lr = label.get(c.n);
+    if (lr != null) {
+      const [lx, ly] = at(c.frac, lr);
+      ctx.font = '700 14px "Barlow Condensed", system-ui, sans-serif';
+      ctx.fillStyle = focused ? "#ffb547" : "#eef1f6";
+      ctx.fillText(tla(c.n) + (c.lapped ? " +1L" : ""), lx, ly);
     }
     const r = focused || c.pos === 1 ? 7.5 : 6;
-    ctx.beginPath(); ctx.arc(x, y0, r, 0, Math.PI * 2);
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
     if (c.lapped) { ctx.fillStyle = "#12151c"; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.stroke(); }
     else {
       ctx.fillStyle = col; ctx.fill();
       ctx.strokeStyle = focused || c.pos === 1 ? "#eef1f6" : "#12151c"; ctx.lineWidth = 2; ctx.stroke();
     }
-    if (ly != null) {
-      ctx.font = '700 14px "Barlow Condensed", system-ui, sans-serif';
-      ctx.fillStyle = "#eef1f6";
-      ctx.fillText(tla(c.n) + (c.lapped ? " +1L" : ""), x, ly);
-    }
-    ribbon.hits.push({ n: c.n, x, y: y0 });
+    ribbon.hits.push({ n: c.n, x, y });
   }
   ctx.globalAlpha = 1;
+}
+
+/* Beside the ring on wide screens: who's racing whom on the road right now. */
+function renderTrackNow(rows) {
+  const box = $("#lapSide");
+  if (!box) return;
+  const cls = rows.filter(r => r.pos < 99 && !r.out);
+  const lines = [];
+  // trains: consecutive cars each within a second of the one ahead
+  const trains = [];
+  let cur = null;
+  for (let i = 1; i < cls.length; i++) {
+    const iv = cls[i].interval;
+    if (typeof iv === "number" && iv < 1) {
+      if (!cur) { cur = { cars: [cls[i - 1]], span: 0 }; trains.push(cur); }
+      cur.cars.push(cls[i]); cur.span += iv;
+    } else cur = null;
+  }
+  const lead = cls[0], p2 = cls[1];
+  if (lead && p2 && typeof p2.interval === "number")
+    lines.push(`<div class="tn-row"><b>${esc(tla(lead.n))}</b> leads by <b>${p2.interval.toFixed(1)}s</b></div>`);
+  if (trains.length) {
+    lines.push(`<div class="tn-h">Within a second</div>`);
+    for (const t of trains.slice(0, 4)) {
+      const a = t.cars[0].pos, b = t.cars[t.cars.length - 1].pos;
+      lines.push(`<div class="tn-row"><span class="tn-pos">P${a}–P${b}</span> ${t.cars.map(c => `<span class="tn-car" style="--c:${driverColour(S.drivers.get(c.n) || {})}">${esc(tla(c.n))}</span>`).join(" ")}
+        <span class="tn-span">${t.cars.length === 2 ? t.span.toFixed(1) + "s" : t.span.toFixed(1) + "s nose to tail"}</span></div>`);
+    }
+  } else if (cls.length > 2) lines.push(`<div class="tn-row tn-muted">Nobody within a second of the car ahead.</div>`);
+  const lapped = cls.filter(r => typeof r.gap === "string" && /LAP/i.test(r.gap)).length;
+  if (lapped) lines.push(`<div class="tn-row tn-muted">${lapped} car${lapped > 1 ? "s" : ""} lapped</div>`);
+  setHTML(box, lines.join(""));
 }
 
 /* Static data draws once per render; while the race is moving, a frame loop
@@ -1814,6 +1851,7 @@ function ribbonMoving() {
 function renderRibbon(rows) {
   ribbon.rows = rows;
   drawRibbon(ribbonLayout(rows, sessionNow()));
+  if (ribbon.layout.length) renderTrackNow(rows);
   if (ribbonMoving() && ribbon.layout.length && !ribbon.raf) ribbon.raf = requestAnimationFrame(ribbonTick);
 }
 function ribbonTick(ts) {

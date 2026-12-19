@@ -9,7 +9,7 @@ The smartest way to watch Formula 1.
 
 **[`web/`](web/) contains the Project Apex web app, a working zero-build MVP** that does the
 thing today: real F1 timing in a broadcast-style tower (gaps, intervals, tyres, pits) from the
-[OpenF1 API](https://openf1.org), an unwrapped-lap view of every car on track, a gap ladder,
+[OpenF1 API](https://openf1.org), a lap ring showing every car on track, key moments, Claude insights,
 the classic race trace, live weather,
 playable team-radio clips, a pit-wall strategy view and live strategy model (tyre degradation, pit windows,
 undercut reads), qualifying mode with drop-zone cutoffs, head-to-head driver

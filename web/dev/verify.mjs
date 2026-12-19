@@ -106,7 +106,6 @@ try {
   check("story: finished race names the winner", /wins/.test(await page.textContent("#storyTitle")), await page.textContent("#storyTitle"));
   await tab("track");
   check("replay: race trace shown", await page.isVisible("#traceCard"));
-  check("replay: gap ladder shown", await page.isVisible("#ladderCard"));
   check("tabs: Track hides the tower", !(await page.isVisible("#boardCard")));
   check("tabs: story line stays on Timing", !(await page.isVisible("#storyCard")));
   check("ribbon: hidden after the chequered flag", !(await page.isVisible("#ribbonCard")));
@@ -194,6 +193,19 @@ try {
     return a === ribbon.layout.map(d => d.frac).join();
   });
   check("ribbon: still while replay is paused", still);
+  const ring = await page.evaluate(() => {
+    const { cx, cy, R } = ribbon.geo;
+    const ds = ribbon.hits.map(h => Math.hypot(h.x - cx, h.y - cy) - R);
+    const lead = ribbon.layout.find(d => d.pos === 1), hit = ribbon.hits.find(h => h.n === lead.n);
+    // clockwise from 12 o'clock: the angle measured from the top, going right, is frac × 360°
+    const a = ((Math.atan2(hit.x - cx, -(hit.y - cy)) / (Math.PI * 2)) + 1) % 1;
+    return { off: Math.max(...ds.map(Math.abs)), a, frac: lead.frac, labels: ribbon.labels.length, n: ribbon.hits.length };
+  });
+  check("lap ring: every car sits on the circle", ring.off < 0.5, ring.off.toFixed(2));
+  check("lap ring: clockwise from start/finish at the top", Math.abs(ring.a - ring.frac) < 0.002, `${ring.a.toFixed(3)} vs ${ring.frac.toFixed(3)}`);
+  check("lap ring: wide screen labels the whole small field", ring.labels === ring.n, `${ring.labels}/${ring.n}`);
+  const side = (await page.textContent("#lapSide")).replace(/\s+/g, " ");
+  check("lap ring: side panel says who's racing whom", await page.isVisible("#lapSide") && /leads by \d+\.\ds/.test(side), side.slice(0, 100));
 
   /* race trace: plotted from line-crossing times — lap 1 included even though
      it has no lap time (as in real OpenF1 data); replay never shows a lap time
@@ -658,6 +670,12 @@ try {
   await page.click('#gapMode [data-v="int"]');
   const towerFits = await page.evaluate(() => { const w = document.querySelector("#boardCard .tbl-wrap"); return w.scrollWidth <= w.clientWidth + 1; });
   check("mobile: 22-car tower fits without sideways scroll", towerFits);
+  if (await page.isVisible("#ribbonCard")) {
+    const ph = await page.evaluate(() => { render(); const lab = ribbon.labels, lead = ribbon.layout.find(d => d.pos === 1)?.n;
+      return { n: lab.length, lead: lab.includes(lead), side: !!document.querySelector("#lapSide").offsetParent, w: document.querySelector("#ribbon").clientWidth }; });
+    check("mobile: lap ring labels only the key cars", ph.n >= 2 && ph.n <= 4 && ph.lead, JSON.stringify(ph));
+    check("mobile: ring fills the width, side panel hidden", !ph.side && ph.w >= 340, JSON.stringify(ph));
+  } else check("mobile: lap ring shown during the demo", false);
   await page.screenshot({ path: `${SHOT}/mobile.png` });
   for (const w of [390, 360]) {
     await page.setViewportSize({ width: w, height: 800 });
