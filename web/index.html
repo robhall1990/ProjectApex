@@ -368,6 +368,7 @@
     .picker .btn { height: 40px; flex: 1 1 auto; }
     .chips { flex-wrap: nowrap; gap: 5px; flex: none; margin-left: 0; }
     #chipWx, #chipClock { display: none !important; }
+    body.flagged .brand { display: none; }          /* a flag is out: it gets the wordmark's space, not the session name */
     .chip.sync-ok .lbl { display: none; }
     .tabs {
       position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; margin: 0; padding: 0 0 env(safe-area-inset-bottom);
@@ -1358,8 +1359,10 @@ function renderHeader() {
     flagChip.className = "chip flag-" + S.flag;
     setHTML(flagChip, S.flag === "SC" ? '<span class="full">SAFETY CAR</span><span class="short">SC</span>'
       : S.flag === "VSC" ? '<span class="full">VIRTUAL SC</span><span class="short">VSC</span>'
+      : S.flag === "YELLOW" ? '<span class="full">YELLOW FLAG</span><span class="short">YEL</span>'
       : esc(S.flag) + '<span class="full"> FLAG</span>');
   } else flagChip.style.display = "none";
+  document.body.classList.toggle("flagged", !!S.flag);                  // phones: the wordmark makes room
 
   const wx = $("#chipWx");
   if (S.weather && (S.weather.track_temperature != null || S.weather.air_temperature != null)) {
