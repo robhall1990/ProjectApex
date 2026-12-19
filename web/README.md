@@ -36,15 +36,15 @@ fully offline).
 The app is five views. On a phone they're a bottom tab bar — **Timing · Track ·
 Strategy · Radio · Claude** — and the session picker hides behind the session name in
 the header. On a wide screen the tabs sit under the header and the Timing view also
-carries the Claude feed and team radio beside the tower.
+carries the Race panels and team radio beside the tower.
 
 | View | Panels |
 |---|---|
-| **Timing** | Unwrapped lap, the story right now, timing tower (+ Claude feed and radio on wide screens) |
+| **Timing** | Unwrapped lap, the story right now, timing tower (+ Race panels and radio on wide screens) |
 | **Track** | Unwrapped lap, track gaps (wide screens), race trace, head to head |
 | **Strategy** | Pit wall, pit windows |
 | **Radio** | Team radio |
-| **Claude** | Race intelligence feed and ✦ Ask Claude |
+| **Race** | Claude insights (race intelligence + ✦ Ask Claude) and key moments |
 
 | Panel | What it shows |
 |---|---|
@@ -57,12 +57,13 @@ carries the Claude feed and team radio beside the tower.
 | **Pit windows** | Live pit-stop model: observed tyre degradation (s/lap), projected pit windows, and undercut reads — "NOR jumps VER in ~2 laps if he pits now". |
 | **Qualifying mode** | Q1/Q2/Q3 detection, per-segment ordering, the drop zone highlighted with each driver's gap to the cutoff. |
 | **Head to head** | Pick any two drivers (auto-follows your focused driver): gap-over-time chart, tyre/pit comparison, last-five-laps delta table. |
-| **Race intelligence** | Auto-detected battles, drivers closing in, tyre-offset threats, tyre cliffs, pit stops, overtakes, safety cars and flags. |
+| **Key moments** | The race so far, newest first: the start, passes and lead changes on track (not places swapped through the stops), pit stops with tyres and where the car rejoined, undercuts and overcuts as they settle, safety cars, red flags, penalties, retirements, fastest lap and the finish. *Key* shows the headlines, *All* the lot. Built from the data, so it's right wherever you scrub; in a replay, click one to jump there. |
+| **Race intelligence** | Forward-looking signals: battles, drivers closing in, tyre-offset threats, tyre cliffs, undercut windows. |
 | **Team radio** | Every radio clip OpenF1 publishes, playable in place and tagged with driver + lap — hear the calls the broadcast never plays. Click a driver on the timing board to spotlight their messages. |
 | **✦ Ask Claude** | Sends the current timing snapshot to Claude for a strategist's read — responses stream in live as Claude writes. Every intelligence-feed event has a ✦ button: *explain this* in plain language. When the chequered flag drops on a live/demo race, Claude writes an automatic race report. Needs your own Anthropic API key (Settings ⚙︎). |
 | **Race trace** | Every driver's gap to the leader's average pace, lap by lap — the chart that shows the *whole* race shape. Built from line-crossing times, so it starts from whichever lap you joined on and copes with OpenF1's missing lap-1 times. Hover for per-lap gaps. |
 | **Replay** | Any completed session back to 2023: scrub, play at 1×–120×. Great for testing before a race weekend. |
-| **Demo** | Fully synthetic 30-lap race through the real pipeline — works offline. |
+| **Demo** | Fully synthetic 30-lap race through the real pipeline — works offline. Scripted to exercise everything: one- and two-stop strategies, a retirement that brings out a safety car mid pit window (cars due to stop take the cheap one), a VSC, a yellow, a penalty, backmarkers getting lapped, team radio and a cooling track. |
 
 ## Live data: what's free and what isn't
 

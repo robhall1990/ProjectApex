@@ -228,6 +228,35 @@ try {
   await page.waitForTimeout(300);
   check("trace: tooltip on hover", await page.isVisible("#traceTip"));
 
+  /* Key moments: on the Race tab, computed from the data so they survive a scrub */
+  await page.locator("#scrub").evaluate(el => { el.value = el.max; el.dispatchEvent(new Event("input")); });
+  await page.waitForTimeout(700);
+  await tab("race");
+  check("moments: card on the Race tab", await page.isVisible("#momentsCard") && await page.isVisible("#aiCard"));
+  const keyTxt = (await page.textContent("#momentsList")).replace(/\s+/g, " ");
+  check("moments: winner listed", /NOR wins/.test(keyTxt), keyTxt.slice(0, 120));
+  check("moments: lead change listed", /takes the lead/.test(keyTxt));
+  check("moments: start summarised", /leads after lap 1/.test(keyTxt));
+  const keyN = await page.locator("#momentsList .moment").count();
+  await page.click('#momentFilter [data-v="all"]');
+  await page.waitForTimeout(200);
+  const allN = await page.locator("#momentsList .moment").count();
+  const allTxt = (await page.textContent("#momentsList")).replace(/\s+/g, " ");
+  check("moments: All adds the minor ones", allN > keyN && /VER pits from P2/.test(allTxt), `${keyN} → ${allN}`);
+  check("moments: pit stop names the tyres", /soft → medium/.test(allTxt), allTxt.slice(0, 160));
+  check("moments: newest first", (await page.locator("#momentsList .moment").first().innerText()).includes("wins"));
+  const scrubEnd = +(await page.inputValue("#scrub"));
+  await page.locator("#momentsList .moment", { hasText: "takes the lead" }).click();
+  await page.waitForTimeout(700);
+  const scrubTo = +(await page.inputValue("#scrub"));
+  check("moments: clicking one seeks the replay there", scrubTo < scrubEnd - 100, `${scrubEnd} → ${scrubTo}`);
+  check("moments: later ones gone after seeking back", !/wins/.test(await page.textContent("#momentsList")));
+  await page.click('#momentFilter [data-v="key"]');
+  await page.evaluate(() => localStorage.setItem("apex.momentFilter", "key"));
+  await page.screenshot({ path: `${SHOT}/race-tab.png`, fullPage: true });
+  await page.locator("#scrub").evaluate(el => { el.value = 600; el.dispatchEvent(new Event("input")); });
+  await page.waitForTimeout(500);
+
   /* Claude brief carries radio + strategy */
   const brief = await page.evaluate(() => buildBrief());
   check("brief: includes team radio section", brief.includes("Team radio traffic"));
@@ -238,7 +267,7 @@ try {
   check("config: velocity.* key migrated to apex.*",
     await page.evaluate(() => localStorage.getItem("apex.model")) === "claude-test-model");
 
-  await tab("claude");
+  await tab("race");
   await page.click("#btnAsk");
   await page.waitForTimeout(1200);
   const aiCards = await page.locator("#aiFeed .ai-card").count();
@@ -436,8 +465,6 @@ try {
   await page.waitForTimeout(20000);
   check("demo: mode chip = DEMO", (await page.textContent("#chipMode")).trim() === "DEMO");
   check("demo: full 22-car grid on the board", await page.locator("#board tbody tr").count() === 22);
-  const demoLaps = await page.$$eval("#board tbody tr td:nth-child(5)", tds =>
-    tds.map(t => t.textContent.trim()).filter(t => /\d:\d\d\.\d{3}/.test(t)));
   const moving = await page.evaluate(async () => {
     const a = ribbon.layout.find(d => d.pos === 1)?.frac;
     await new Promise(r => setTimeout(r, 700));
@@ -446,8 +473,6 @@ try {
   check("ribbon: cars move between data updates", moving.a != null && moving.b != null && moving.a !== moving.b,
     `${moving.a?.toFixed(4)} → ${moving.b?.toFixed(4)}`);
   check("ribbon: demo places the full grid", moving.cars >= 20, `${moving.cars} cars`);
-  check("demo: lap times aren't quantised to whole ticks",
-    demoLaps.length > 0 && demoLaps.some(t => !/\.000$/.test(t)), demoLaps.slice(0, 3).join(" "));
   const demoRadio = await page.locator("#radioList .radio-row").count();
   check("demo: scripted radio appears", demoRadio > 0, `${demoRadio} rows`);
   if (demoRadio) {
@@ -455,6 +480,53 @@ try {
     check("demo: radio has transcript text", /Tyres|Box|Gap|DRS|position/i.test(txt), txt);
   }
   await page.screenshot({ path: `${SHOT}/demo.png`, fullPage: true });
+
+  /* ---- 2a. the whole demo race, fast-forwarded: it should exercise every feature ---- */
+  {
+    const ff = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+    ff.on("pageerror", e => pageErrors.push("pageerror (demo ff): " + e.message));
+    await ff.addInitScript(() => {
+      const si = window.setInterval;
+      window.setInterval = (f, ms, ...a) => si(f, ms === 1000 ? 15 : ms === 10000 ? 150 : ms, ...a);
+    });
+    await ff.goto(`${BASE}/index.html?api=${BASE}/v1`);
+    await ff.waitForTimeout(800);
+    await ff.click("#btnDemo");
+    const flags = new Set();
+    for (let i = 0; i < 160 && !(await ff.evaluate(() => S.chequered)); i++) {
+      await ff.waitForTimeout(200);
+      flags.add(String(await ff.evaluate(() => S.flag)));
+    }
+    await ff.waitForTimeout(1000);
+    const d = await ff.evaluate(() => ({
+      done: S.chequered, lap: S.maxLap,
+      kinds: [...new Set(computeMoments().map(m => m.kind))],
+      titles: computeMoments().map(m => m.title).join(" | "),
+      stints: [...S.stints.values()].map(a => a.length),
+      rows: computeRows().map(r => String(r.gap)),
+      wx: S.weather?.track_temperature, insights: S.insights.length,
+      lap1Timed: [...S.laps.values()].filter(m => m.get(1)?.lap_duration != null).length,
+      laps: [...S.laps.values()].flatMap(m => [...m.values()]).map(r => r.lap_duration).filter(Boolean),
+      scPasses: (() => {
+        const ms = computeMoments();
+        const on = ms.find(m => m.title === "Safety car")?.t, off = ms.find(m => m.title === "Safety car ends")?.t;
+        return ms.filter(m => (m.kind === "pass" || m.kind === "lead") && m.t > on && m.t < off).map(m => m.title);
+      })(),
+    }));
+    check("demo: lap times aren't quantised to whole ticks", d.laps.length > 100 && d.laps.some(x => !Number.isInteger(x * 10)), d.laps.slice(0, 3).join(" "));
+    check("demo: lap 1 has no time, like OpenF1", d.lap1Timed === 0, String(d.lap1Timed));
+    check("demo ff: runs to the chequered flag", d.done && d.lap >= 30, `lap ${d.lap}`);
+    check("demo ff: yellow, safety car and VSC all shown", ["YELLOW", "SC", "VSC"].every(f => flags.has(f)), [...flags].join(","));
+    for (const k of ["start", "pass", "lead", "pit", "undercut", "flag", "penalty", "retire", "fastest", "finish"])
+      check(`demo ff: key moment of kind "${k}"`, d.kinds.includes(k), d.kinds.join(","));
+    check("demo ff: two-stoppers and one-stoppers", d.stints.includes(3) && d.stints.includes(2), d.stints.join(""));
+    check("demo ff: retired car shown OUT", d.rows.includes("OUT"));
+    check("demo ff: backmarkers lapped", d.rows.some(g => /LAP/.test(g)), d.rows.slice(-4).join(" "));
+    check("demo ff: track cools as the race goes on", d.wx < 41, String(d.wx));
+    check("demo ff: no passes behind the safety car", d.scPasses.length === 0, d.scPasses.join(", "));
+    check("demo ff: race signals raised", d.insights > 5, String(d.insights));
+    await ff.close();
+  }
 
   /* ---- 3. settings persistence ---- */
   await page.click("#btnSettings");

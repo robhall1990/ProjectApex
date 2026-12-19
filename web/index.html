@@ -159,6 +159,7 @@
   }
   .tyre-S { border-color: #ff5c5c; } .tyre-M { border-color: #f5d442; } .tyre-H { border-color: #eef1f6; }
   .tyre-I { border-color: #4ade80; } .tyre-W { border-color: #58a6ff; } .tyre-U { border-color: var(--muted); color: var(--muted); }
+  table.board tr.out td { opacity: 0.45; }
   .tyre-age { font-family: var(--cond); font-size: 15px; color: var(--ink2); min-width: 16px; text-align: left; }
   td.best { color: var(--purple); }
   td.pb { color: var(--good); }
@@ -194,6 +195,28 @@
   .insight .when { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
   .insight .explain { border: none; background: none; color: var(--purple); cursor: pointer; font-size: 12px; padding: 0; opacity: 0.7; }
   .insight .explain:hover { opacity: 1; }
+
+  /* Key moments */
+  .moments { list-style: none; display: flex; flex-direction: column; max-height: 520px; overflow-y: auto; }
+  .moment {
+    display: grid; grid-template-columns: 38px 26px 1fr; align-items: start; gap: 8px; width: 100%; text-align: left;
+    padding: 8px 6px; border: 0; border-bottom: 1px solid rgba(255,255,255,0.05); background: none; cursor: pointer; border-radius: 6px;
+  }
+  .moment:hover { background: rgba(255,255,255,0.03); }
+  .moment.dim { opacity: 0.4; }
+  .m-lap { font-family: var(--cond); font-weight: 700; font-size: 16px; color: var(--ink2); padding-top: 1px; }
+  .m-ico { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; background: rgba(255,255,255,0.06); color: var(--ink2); }
+  .m-ico .ico { width: 15px; height: 15px; }
+  .m-txt { display: flex; flex-direction: column; min-width: 0; }
+  .m-txt b { font-weight: 600; font-size: 14px; }
+  .m-txt span { color: var(--ink2); font-size: 12.5px; }
+  .moment.minor .m-txt b { font-weight: 500; color: var(--ink2); }
+  .k-lead .m-ico, .k-finish .m-ico, .k-start .m-ico { background: rgba(255,181,71,0.16); color: var(--accent); }
+  .k-pass .m-ico { background: rgba(74,222,128,0.14); color: var(--good); }
+  .k-undercut .m-ico { background: rgba(94,234,212,0.14); color: var(--teal); }
+  .k-flag .m-ico { background: rgba(255,216,77,0.18); color: #ffd84d; }
+  .k-penalty .m-ico, .k-retire .m-ico { background: rgba(255,122,122,0.14); color: var(--bad); }
+  .k-fastest .m-ico { background: rgba(201,162,255,0.16); color: var(--purple); }
 
   /* Team radio */
   #radioList { display: flex; flex-direction: column; gap: 6px; }
@@ -384,8 +407,8 @@
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/><path d="M12 3.5v5M12 15.5v5M3.5 12h5M15.5 12h5"/></svg>Strategy</button>
     <button type="button" role="tab" data-tab="radio" aria-selected="false">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>Radio</button>
-    <button type="button" role="tab" data-tab="claude" aria-selected="false">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.3 6.7L21 12l-6.7 2.3L12 21l-2.3-6.7L3 12l6.7-2.3z"/></svg>Claude</button>
+    <button type="button" role="tab" data-tab="race" aria-selected="false">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4h14v9H5"/><path d="M9 4v9M13 4v9M5 8.5h14"/></svg>Race</button>
   </nav>
 </header>
 
@@ -468,8 +491,8 @@
         <h2>Track gaps <span class="right" id="ladderScale"></span></h2>
         <svg id="ladder" viewBox="0 0 1000 150" role="img" aria-label="Gaps to leader visualised on a strip"></svg>
       </div>
-      <div class="card" id="aiCard" data-tabs="claude wide">
-        <h2>Race intelligence
+      <div class="card" id="aiCard" data-tabs="race wide">
+        <h2>Claude insights
           <span class="right">
             <button class="btn" id="btnAsk" title="Ask Claude for a strategic read">✦ Ask Claude</button>
           </span>
@@ -477,6 +500,19 @@
         <div id="aiFeed"></div>
         <div class="feed" id="feed"></div>
         <div class="empty" id="feedEmpty">Insights will appear here as the session unfolds.</div>
+      </div>
+      <div class="card" id="momentsCard" data-tabs="race wide" style="display:none">
+        <h2>Key moments
+          <span class="right">
+            <span class="seg" id="momentFilter" role="group" aria-label="Moments shown">
+              <button type="button" data-v="key" aria-pressed="true">Key</button>
+              <button type="button" data-v="all" aria-pressed="false">All</button>
+            </span>
+            <span id="momentsCount" style="color:var(--muted)"></span>
+          </span>
+        </h2>
+        <ol class="moments" id="momentsList"></ol>
+        <div class="empty" id="momentsEmpty">Nothing yet — the start, passes, stops and flags will appear here.</div>
       </div>
       <div class="card" id="radioCard" data-tabs="radio wide" style="display:none">
         <h2>Team radio <span class="right" id="radioCount"></span></h2>
@@ -718,6 +754,7 @@ const S = {
   intervalHist: new Map(),         // n -> [{t, gap, interval}] ring
   latestPos: new Map(),            // n -> position
   posDate: new Map(),              // n -> date of latest position record
+  posHist: new Map(),              // n -> [{t, pos}] every position change, oldest first
   laps: new Map(),                 // n -> Map(lap_number -> lap row)
   bestLap: new Map(),              // n -> {duration, lap}
   sessionBest: null,               // {n, duration, lap}
@@ -751,7 +788,7 @@ const S = {
 function resetData() {
   Object.assign(S, {
     drivers: new Map(), latestInterval: new Map(), intervalHist: new Map(),
-    latestPos: new Map(), posDate: new Map(), laps: new Map(), bestLap: new Map(),
+    latestPos: new Map(), posDate: new Map(), posHist: new Map(), laps: new Map(), bestLap: new Map(),
     sessionBest: null, stints: new Map(), pits: new Map(), raceControl: [],
     radio: [], radioSeen: new Set(),
     flag: null, chequered: false, maxLap: 0, totalLaps: null,
@@ -977,12 +1014,12 @@ function ingest(batch, opts = {}) {
     if (!S.posDate.has(r.driver_number) || ts >= S.posDate.get(r.driver_number)) {
       S.latestPos.set(r.driver_number, r.position);
       S.posDate.set(r.driver_number, ts);
-      if (!silent && S.isRace && prev != null && r.position < prev && r.position <= 12 && S.maxLap > 1) {
-        const who = tla(r.driver_number);
-        addInsight({ icon: "⚔️", prio: 2, key: `ovt-${r.driver_number}-${r.position}`, cooldown: 45,
-          title: `${who} up to P${r.position}`, desc: `${who} gains a place (P${prev} → P${r.position}).` });
-      }
     }
+    let ph = S.posHist.get(r.driver_number);
+    if (!ph) { ph = []; S.posHist.set(r.driver_number, ph); }
+    const lastP = ph[ph.length - 1];
+    if (!lastP || ts >= lastP.t) { if (!lastP || lastP.pos !== r.position) ph.push({ t: ts, pos: r.position }); }
+    else { ph.push({ t: ts, pos: r.position }); ph.sort((a, b) => a.t - b.t); }   // late arrival
   }
 
   if (batch.laps) for (const r of batch.laps) {
@@ -998,8 +1035,6 @@ function ingest(batch, opts = {}) {
       if (!S.sessionBest || d < S.sessionBest.duration) {
         const first = !S.sessionBest;
         S.sessionBest = { n: r.driver_number, duration: d, lap: r.lap_number };
-        if (!silent && !first) addInsight({ icon: "🟣", prio: 1, key: `fl-${r.driver_number}-${r.lap_number}`, cooldown: 5,
-          title: `Fastest lap: ${tla(r.driver_number)}`, desc: `${fmtLap(d)} on lap ${r.lap_number}.` });
       }
     }
   }
@@ -1017,12 +1052,6 @@ function ingest(batch, opts = {}) {
     if (!a) { a = []; S.pits.set(r.driver_number, a); }
     if (!a.some(x => x.lap_number === r.lap_number)) {
       a.push(r);
-      if (!silent && S.isRace) {
-        const dur = num(r.pit_duration);
-        addInsight({ icon: "🔧", prio: 1, key: `pit-${r.driver_number}-${r.lap_number}`, cooldown: 5,
-          title: `${tla(r.driver_number)} pits (lap ${r.lap_number})`,
-          desc: dur ? `${dur.toFixed(1)}s in the pit lane.` : `Pit lane visit.` });
-      }
     }
   }
 
@@ -1057,12 +1086,6 @@ function applyRaceControl(r, silent) {
   }
   if (/TRACK CLEAR|GREEN LIGHT/i.test(msg)) S.flag = null;
 
-  const important = r.flag === "RED" || cat === "SafetyCar" || /SAFETY CAR|INVESTIGAT|PENALTY|DELETED/i.test(msg);
-  if (!silent && important) {
-    addInsight({ icon: r.flag === "RED" ? "🟥" : "⚠️", prio: 3, key: "rc-" + (r.date || msg).slice(0, 40), cooldown: 5,
-      title: cat === "SafetyCar" ? "Safety car" : (r.flag === "RED" ? "Red flag" : "Race control"),
-      desc: msg.slice(0, 160) });
-  }
 }
 
 /* ============================== derived rows ============================== */
@@ -1178,9 +1201,11 @@ function computeRows() {
       const iv = S.latestInterval.get(n);
       const last = lastLapOf(n);
       const first = S.firstPos.get(n);
+      // stopped lapping while the race went on: retired, whatever its last gap said
+      const lastN = S.maxLapOf(n), out = S.maxLap >= 5 && lastN > 0 && lastN <= S.maxLap - 3;
       rows.push({
-        n, pos: rank, gap: rank === 1 ? "LEADER" : (iv ? iv.gap_to_leader : null),
-        interval: rank === 1 ? "" : (iv ? iv.interval : null),
+        n, pos: rank, out, gap: out ? "OUT" : rank === 1 ? "LEADER" : (iv ? iv.gap_to_leader : null),
+        interval: out ? "" : rank === 1 ? "" : (iv ? iv.interval : null),
         last: last?.lap_duration ?? null, best: S.bestLap.get(n)?.duration ?? null,
         tyre: tyreInfo(n), pits: (S.pits.get(n) || []).length,
         posDelta: (first != null && e.pos != null && rank < 99) ? first - rank : null,
@@ -1256,6 +1281,7 @@ function render() {
   renderTrace();
   renderH2H(rows);
   renderFeed();
+  renderMoments();
   renderRadio();
   const trackShown = ["#ribbonCard", "#ladderCard", "#traceCard", "#h2hCard"].some(id => $(id).style.display !== "none");
   $("#trackEmpty").style.display = trackShown ? "none" : "";
@@ -1359,7 +1385,7 @@ function renderBoard(rows) {
       const d = S.drivers.get(r.n) || {};
       const lead = r.gap === "LEADER" ? '<span class="lead">Leader</span>' : null;
       const close = typeof r.interval === "number" && r.interval < 1;   // inside Overtake Mode range
-      return { key: String(r.n), n: r.n, cls: S.focus === r.n ? "sel" : "", html: `
+      return { key: String(r.n), n: r.n, cls: (S.focus === r.n ? "sel" : "") + (r.out ? " out" : ""), html: `
         <td class="pos">${r.pos < 99 ? r.pos : "—"}</td>
         ${drvCell(r, d)}
         <td class="c-gap">${lead || esc(fmtGap(r.gap))}</td>
@@ -1643,7 +1669,11 @@ function refLapSec(n) {
   if (!m) return null;
   const ds = [...m.values()].filter(r => num(r.lap_duration) && !r.is_pit_out_lap)
     .sort((a, b) => a.lap_number - b.lap_number).slice(-6).map(r => r.lap_duration).sort((a, b) => a - b);
-  return ds.length ? ds[Math.floor(ds.length / 2)] : null;
+  if (ds.length) return ds[Math.floor(ds.length / 2)];
+  // no timed laps yet (OpenF1 leaves lap 1 blank): the gap between lap starts is still a lap
+  const st = [...m.values()].map(r => [r.lap_number, Date.parse(r.date_start)]).filter(x => isFinite(x[1])).sort((a, b) => a[0] - b[0]);
+  for (let i = st.length - 1; i > 0; i--) if (st[i][0] === st[i - 1][0] + 1) return (st[i][1] - st[i - 1][1]) / 1000;
+  return null;
 }
 
 function ribbonLayout(rows, T) {
@@ -2382,6 +2412,274 @@ $("#pwStints").addEventListener("click", e => {
   if (row) { S.focus = parseInt(row.dataset.n, 10); render(); }
 });
 
+/* ============================== key moments ==============================
+   What actually happened, lap by lap: the start, passes for position, lead
+   changes, undercuts and overcuts, safety cars and red flags, penalties, cars
+   stopping, the fastest lap and the finish. Derived from the data held, not from
+   events seen arriving, so it is the same whether you watched live, joined
+   mid-race, or scrubbed a replay — and it only ever knows what has happened by
+   the current point of the session. */
+const MOMENT_ICONS = {
+  start: '<path d="M5 21V4h14v9H5"/><path d="M9 4v9M13 4v9M5 8.5h14"/>',
+  lead: '<path d="M4 18h16M6 18l-1-9 4.5 3L12 5l2.5 7L19 9l-1 9"/>',
+  pass: '<path d="M5 17l5-5-5-5M12 17l5-5-5-5"/>',
+  undercut: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  pit: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>',
+  flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+  penalty: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5M12 16v.5"/>',
+  retire: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/>',
+  fastest: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
+  finish: '<path d="M5 21V4h14v9H5"/><path d="M9 4v9M13 4v9M5 8.5h14"/>',
+};
+const moments = { ver: -1, list: [], filter: "key" };
+try { if (localStorage.getItem("apex.momentFilter") === "all") moments.filter = "all"; } catch {}
+
+/* Position at time t from the position history (null if none yet). */
+/* Race control shouts; the moments list shouldn't. Keeps car codes (VER) loud. */
+function sentenceCase(m) {
+  const s = String(m || "").replace(/^FIA STEWARDS:\s*/i, "").toLowerCase().replace(/\(([a-z]{3})\)/g, (_, x) => `(${x.toUpperCase()})`);
+  return s.replace(/^./, c => c.toUpperCase()).replace(/\bturn (\d+)/g, "Turn $1");
+}
+function posAt(n, t) {
+  const h = S.posHist.get(n);
+  if (!h) return null;
+  let p = null;
+  for (const x of h) { if (x.t <= t) p = x.pos; else break; }
+  return p;
+}
+function whoWasAt(pos, t, except) {
+  for (const n of S.posHist.keys()) if (n !== except && posAt(n, t) === pos) return n;
+  return null;
+}
+/* The race lap at time t: the highest lap anyone had started by then. */
+function raceLapAt(t, starts) {
+  let lap = null;
+  for (const [l, ts] of starts) if (ts <= t) lap = l; else break;
+  return lap;
+}
+
+function computeMoments() {
+  if (moments.ver === S.dataVersion) return moments.list;
+  moments.ver = S.dataVersion;
+  const out = [];
+  if (!S.isRace) { moments.list = out; return out; }
+
+  // earliest start of every lap, for lap labels
+  const first = new Map();
+  for (const m of S.laps.values()) for (const r of m.values()) {
+    const ts = Date.parse(r.date_start);
+    if (isFinite(ts) && (!first.has(r.lap_number) || ts < first.get(r.lap_number))) first.set(r.lap_number, ts);
+  }
+  const starts = [...first.entries()].sort((a, b) => a[0] - b[0]);
+  const lapOf = t => raceLapAt(t, starts);
+  const leadLapMs = (() => {
+    const leader = [...S.latestPos.entries()].find(([, p]) => p === 1)?.[0];
+    return ((leader != null && refLapSec(leader)) || 90) * 1000;
+  })();
+  const now = S.clock.dataT || Date.now();
+  const pitsOf = n => (S.pits.get(n) || []).map(p => ({ ...p, t: Date.parse(p.date) })).filter(p => isFinite(p.t));
+  const pittedNear = (n, t, before, after) => pitsOf(n).some(p => p.t >= t - before && p.t <= t + after);
+  const add = m => out.push(m);
+
+  // the start: who leads after lap 1, biggest gain and loss from the grid
+  const lap2 = first.get(2);
+  if (lap2 != null) {
+    const moves = [];
+    for (const [n, h] of S.posHist) {
+      if (!h.length || h[0].t > lap2 - 60000) continue;          // joined after the start: no grid to compare
+      const grid = h[0].pos, after = posAt(n, lap2 + 5000);
+      if (grid != null && after != null) moves.push({ n, grid, after });
+    }
+    if (moves.length >= 2) {
+      const lead = moves.find(x => x.after === 1);
+      const up = moves.reduce((a, b) => (b.grid - b.after > a.grid - a.after ? b : a));
+      const down = moves.reduce((a, b) => (b.grid - b.after < a.grid - a.after ? b : a));
+      const bits = [];
+      if (up.grid - up.after > 0) bits.push(`${tla(up.n)} gains ${up.grid - up.after} (P${up.grid} → P${up.after})`);
+      if (down.grid - down.after < 0) bits.push(`${tla(down.n)} loses ${down.after - down.grid} (P${down.grid} → P${down.after})`);
+      add({ t: lap2, lap: 1, kind: "start", major: true, n: lead?.n ?? null,
+        title: lead ? `${tla(lead.n)} leads after lap 1` + (lead.grid !== 1 ? ` from P${lead.grid}` : "") : "Lap 1 complete",
+        desc: bits.join(" · ") || "No changes from the grid." });
+    }
+  }
+
+  // passes for position on track (not places swapped through the pit stops)
+  for (const [n, h] of S.posHist) {
+    for (let i = 1; i < h.length; i++) {
+      const { t, pos } = h[i], was = h[i - 1].pos;
+      if (pos >= was || pos > 10 || (lap2 != null && t < lap2)) continue;
+      const next = h[i + 1];
+      if (next && next.pos > pos && next.t - t < 20000) continue;   // swapped straight back: timing noise
+      if (pittedNear(n, t, leadLapMs, 5000)) continue;
+      const victims = [];
+      for (let p = pos; p < was; p++) {
+        const v = whoWasAt(p, t - 1, n);
+        if (v == null || pittedNear(v, t, leadLapMs * 1.2, 20000)) continue;
+        // a pass costs the other car a place; moving up because someone ahead pitted doesn't
+        const vAfter = posAt(v, t + 3000);
+        if (vAfter != null && vAfter > pos && vAfter > p) victims.push(v);
+      }
+      if (!victims.length) continue;
+      const names = victims.map(tla).join(" and ");
+      // B passed A earlier in this same fight: a swap back is part of one duel, not a new headline
+      const reply = victims.length === 1 && out.some(m => m.kind !== "start" && m.n === victims[0] && m.victims?.includes(n) && t - m.t < leadLapMs * 3);
+      add({ t, lap: lapOf(t), kind: pos === 1 ? "lead" : "pass", major: pos <= 3 && !reply, n, victims,
+        title: pos === 1 ? `${tla(n)} ${reply ? "retakes" : "takes"} the lead` : `${tla(n)} ${reply ? "re-passes" : "passes"} ${names}`,
+        desc: pos === 1 ? `Passes ${names} on track.` : `Up to P${pos}` + (was - pos > 1 ? ` from P${was}` : "") + (reply ? " — the fight goes on." : ".") });
+    }
+  }
+
+  // pit stops, and whether the first car in a fight to stop gained or lost by it
+  const allPits = [];
+  for (const n of S.pits.keys()) for (const p of pitsOf(n)) allPits.push({ n, ...p });
+  allPits.sort((a, b) => a.t - b.t);
+  const pairsSeen = new Set();
+  for (const p of allPits) {
+    const before = posAt(p.n, p.t - 5000);
+    const settled = p.t + leadLapMs * 1.3 <= now ? posAt(p.n, p.t + leadLapMs * 1.3) : null;
+    const st = (S.stints.get(p.n) || []).find(s => (s.stint_number || 0) > 1 && (s.lap_start === p.lap_number + 1 || s.lap_start === p.lap_number)) || null;
+    const prevSt = (S.stints.get(p.n) || []).filter(s => s !== st && (s.lap_start || 0) <= p.lap_number).pop() || null;
+    const tyres = st?.compound ? `${prevSt?.compound ? prevSt.compound.toLowerCase() + " → " : "onto "}${st.compound.toLowerCase()}` : "";
+    const dur = num(p.pit_duration);
+    add({ t: p.t, lap: p.lap_number ?? lapOf(p.t), kind: "pit", major: before === 1, n: p.n,
+      title: `${tla(p.n)} pits` + (before ? ` from P${before}` : ""),
+      desc: [tyres, dur ? `${dur.toFixed(1)}s in the lane` : "", settled ? `rejoins P${settled}` : ""].filter(Boolean).join(" · ") || "Pit stop." });
+
+    // the car directly ahead or behind, if it pitted within six laps after
+    if (before == null) continue;
+    for (const rel of [-1, 1]) {
+      const other = whoWasAt(before + rel, p.t - 5000, p.n);
+      if (other == null) continue;
+      const key = [p.n, other].sort().join("-") + ":" + Math.round(p.t / (leadLapMs * 6));
+      if (pairsSeen.has(key)) continue;
+      const reply = pitsOf(other).find(q => q.t > p.t && q.t <= p.t + leadLapMs * 6);
+      if (!reply) continue;
+      const tEnd = reply.t + leadLapMs * 1.3;
+      if (tEnd > now) continue;                                    // the other car's stop hasn't settled yet
+      pairsSeen.add(key);
+      const meAfter = posAt(p.n, tEnd), otherAfter = posAt(other, tEnd);
+      if (meAfter == null || otherAfter == null) continue;
+      const wasBehind = rel === -1, nowAhead = meAfter < otherAfter;
+      const lapGap = (reply.lap_number ?? lapOf(reply.t)) - (p.lap_number ?? lapOf(p.t));
+      const laps = `${lapGap} lap${lapGap === 1 ? "" : "s"}`;
+      const top = Math.min(meAfter, otherAfter) <= 10;
+      if (lapGap < 1) continue;                                    // same lap: neither cut anything
+      if (wasBehind && nowAhead) add({ t: tEnd, lap: lapOf(tEnd), kind: "undercut", major: top, n: p.n,
+        title: `${tla(p.n)} undercuts ${tla(other)}`,
+        desc: `Stopped first (lap ${p.lap_number}); ${tla(other)} came in ${laps} later and rejoined behind. ${tla(p.n)} now P${meAfter}.` });
+      else if (!wasBehind && !nowAhead) add({ t: tEnd, lap: lapOf(tEnd), kind: "undercut", major: top, n: other,
+        title: `${tla(other)} overcuts ${tla(p.n)}`,
+        desc: `Stayed out ${laps} longer and came out ahead, P${otherAfter}.` });
+      else if (wasBehind && !nowAhead) add({ t: tEnd, lap: lapOf(tEnd), kind: "undercut", major: false, n: other,
+        title: `${tla(other)} covers ${tla(p.n)}'s undercut`,
+        desc: `Came in ${laps} after ${tla(p.n)} and stayed ahead.` });
+    }
+  }
+
+  // race control: safety cars, red flags, penalties
+  for (const r of S.raceControl) {
+    const t = Date.parse(r.date);
+    if (!isFinite(t)) continue;
+    const msg = String(r.message || ""), lap = r.lap_number ?? lapOf(t);
+    const sc = r.category === "SafetyCar" || /SAFETY CAR/i.test(msg);
+    if (sc) {
+      const vsc = /VIRTUAL/i.test(msg), ending = /ENDING|IN THIS LAP|END/i.test(msg);
+      const title = `${vsc ? "Virtual safety car" : "Safety car"}${ending ? " ends" : ""}`;
+      // the trigger, if race control named a stopped car shortly before
+      const cause = !ending && S.raceControl.find(q => /STOPPED|CRASH|ACCIDENT|DEBRIS/i.test(q.message || "") && Date.parse(q.date) <= t && t - Date.parse(q.date) < 120000);
+      const plain = sentenceCase(msg);
+      add({ t, lap, kind: "flag", major: true, title,
+        desc: cause ? sentenceCase(cause.message) + "." : plain.toLowerCase().replace(/\W/g, "") === title.toLowerCase().replace(/\W/g, "") || /deployed|in this lap|ending/i.test(plain) ? (ending ? "Racing resumes." : "Field neutralised.") : plain });
+    } else if (r.flag === "RED") add({ t, lap, kind: "flag", major: true, title: "Red flag", desc: sentenceCase(msg).slice(0, 140) });
+    else if (/PENALTY/i.test(msg) && !/NO FURTHER|NOT|UNDER INVESTIGATION/i.test(msg)) {
+      const m = msg.match(/(\d+) SECOND (?:TIME |STOP\/GO |)PENALTY FOR CAR (\d+)(?: \((\w+)\))?\s*-?\s*(.*)/i);
+      const who = m ? +m[2] : r.driver_number ?? null;
+      add({ t, lap, kind: "penalty", major: true, n: who,
+        title: m ? `${tla(who)}: ${m[1]}s ${/STOP\/GO/i.test(msg) ? "stop-go" : "time"} penalty` : "Penalty",
+        desc: m && m[4] ? sentenceCase(m[4]) + "." : sentenceCase(msg.replace(/^FIA STEWARDS:\s*/i, "")).slice(0, 160) });
+    }
+  }
+
+  // cars that stopped running while the race went on
+  if (S.maxLap >= 5) for (const [n, m] of S.laps) {
+    const last = S.maxLapOf(n);
+    if (last > 0 && last <= S.maxLap - 3) {
+      const ends = lapEnds(n);
+      // race control usually says where it stopped
+      const rc = S.raceControl.find(r => r.driver_number === n && /STOPPED|RETIRED|STOPPING/i.test(r.message || ""));
+      const t = rc ? Date.parse(rc.date) : ends.get(last) ?? Date.parse(m.get(last)?.date_start);
+      if (isFinite(t)) add({ t, lap: rc?.lap_number ?? last, kind: "retire", major: true, n,
+        title: `${tla(n)} out of the race`, desc: rc ? `${sentenceCase(rc.message.replace(/^CAR \d+ \(\w+\)\s*/i, ""))} — last full lap ${last}.` : `No laps since lap ${last}.` });
+    }
+  }
+
+  // fastest lap so far
+  if (S.sessionBest && S.sessionBest.lap >= 2) {
+    const r = S.laps.get(S.sessionBest.n)?.get(S.sessionBest.lap);
+    const t = r ? Date.parse(r.date_start) + S.sessionBest.duration * 1000 : NaN;
+    if (isFinite(t)) add({ t, lap: S.sessionBest.lap, kind: "fastest", major: false, n: S.sessionBest.n,
+      title: `Fastest lap: ${tla(S.sessionBest.n)}`, desc: `${fmtLap(S.sessionBest.duration)} on lap ${S.sessionBest.lap}.` });
+  }
+
+  // the finish
+  if (S.chequered) {
+    const flag = S.raceControl.find(r => r.flag === "CHEQUERED");
+    const t = Date.parse(flag?.date);
+    const order = [...S.latestPos.entries()].sort((a, b) => a[1] - b[1]);
+    if (isFinite(t) && order.length >= 2) {
+      const [w] = order[0], [p2] = order[1];
+      const g = S.latestInterval.get(p2)?.gap_to_leader;
+      add({ t: t + 1, lap: S.maxLap, kind: "finish", major: true, n: w, title: `${tla(w)} wins`,
+        desc: `${typeof g === "number" ? g.toFixed(1) + "s ahead of " : "From "}${tla(p2)}` + (order[2] ? `, ${tla(order[2][0])} third.` : ".") });
+    }
+  }
+
+  out.sort((a, b) => b.t - a.t);       // newest first
+  moments.list = out;
+  return out;
+}
+
+function renderMoments() {
+  const card = $("#momentsCard");
+  const show = S.isRace && !!S.session;
+  card.style.display = show ? "" : "none";
+  if (!show) return;
+  const all = computeMoments();
+  const list = moments.filter === "key" ? all.filter(m => m.major) : all;
+  const cnt = all.length ? `${list.length}${moments.filter === "key" && list.length !== all.length ? ` of ${all.length}` : ""}` : "";
+  if ($("#momentsCount").textContent !== cnt) $("#momentsCount").textContent = cnt;
+  $("#momentsEmpty").style.display = list.length ? "none" : "";
+  const canSeek = S.mode === "replay" && !!S.replay;
+  setHTML($("#momentsList"), list.map(m => {
+    const dim = S.focus != null && m.n != null && m.n !== S.focus;
+    return `<li><button type="button" class="moment k-${m.kind}${m.major ? "" : " minor"}${dim ? " dim" : ""}" data-t="${m.t}"${m.n != null ? ` data-n="${m.n}"` : ""}
+        title="${canSeek ? "Replay from here" : m.n != null ? "Follow this driver" : ""}">
+      <span class="m-lap">${m.lap != null ? "L" + m.lap : ""}</span>
+      <span class="m-ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${MOMENT_ICONS[m.kind] || MOMENT_ICONS.flag}</svg></span>
+      <span class="m-txt"><b>${esc(m.title)}</b><span>${esc(m.desc)}</span></span></button></li>`;
+  }).join(""));
+}
+
+$("#momentsList").addEventListener("click", e => {
+  const b = e.target.closest(".moment");
+  if (!b) return;
+  if (S.mode === "replay" && S.replay) {
+    // replay from a few seconds before the moment, so it plays out
+    const R = S.replay;
+    const t = Math.max(R.t0, Math.min(R.t1, +b.dataset.t - 4000));
+    seekReplay(t);
+  } else if (b.dataset.n) { S.focus = S.focus === +b.dataset.n ? null : +b.dataset.n; render(); }
+});
+$("#momentFilter").addEventListener("click", e => {
+  const b = e.target.closest("button[data-v]");
+  if (!b) return;
+  moments.filter = b.dataset.v;
+  try { localStorage.setItem("apex.momentFilter", moments.filter); } catch {}
+  for (const x of $("#momentFilter").querySelectorAll("button")) x.setAttribute("aria-pressed", String(x === b));
+  renderMoments();
+});
+for (const x of $("#momentFilter").querySelectorAll("button")) x.setAttribute("aria-pressed", String(x.dataset.v === moments.filter));
+
 /* Trend detectors — run periodically over interval history. */
 function runDetectors() {
   if (!S.isRace || S.chequered || S.maxLap < 2) return;
@@ -2490,7 +2788,9 @@ function buildBrief() {
   }
   if (S.sessionBest) lines.push(`\nFastest lap: ${tla(S.sessionBest.n)} ${fmtLap(S.sessionBest.duration)} (lap ${S.sessionBest.lap})`);
   const ev = S.insights.slice(0, 10).map(i => `[${i.at}] ${i.title}: ${i.desc}`);
-  if (ev.length) { lines.push("", "Recent events (newest first):", ...ev); }
+  const km = computeMoments().filter(m => m.major).slice(0, 12);
+  if (km.length) lines.push("", "Key moments so far (newest first):", ...km.map(m => `- L${m.lap ?? "?"}: ${m.title} — ${m.desc}`));
+  if (ev.length) { lines.push("", "Recent signals (newest first):", ...ev); }
   const rc = S.raceControl.slice(-5).map(r => `- ${r.message}`);
   if (rc.length) { lines.push("", "Race control:", ...rc); }
   if (S.radio.length) {
@@ -3155,13 +3455,21 @@ function startDemo() {
   banner(null);
 
   const t0 = Date.now();
-  const cars = DEMO_GRID.map(([n, tla_, name, team, colour], i) => ({
-    n, base: 92 + i * 0.16 + Math.random() * 0.25,
-    dist: -i * 0.02,                        // grid stagger, in laps
-    lastCross: 0, lap: 0,
-    compound: i % 3 === 0 ? "MEDIUM" : "SOFT", tyreAge: 0, stintStart: 1, stintNo: 1,
-    pitLap: 11 + (i * 7) % 10, pitted: false, retired: false,
-  }));
+  /* A scripted race that exercises every feature: one-stoppers and two two-stoppers
+     (HAM, GAS), a retirement (LAW, lap 13) that brings out a safety car mid pit
+     window — cars due to stop take the cheap one — a VSC, a penalty, a yellow,
+     backmarkers getting lapped and the track cooling. */
+  const cars = DEMO_GRID.map(([n, tla_, name, team, colour], i) => {
+    const first = 11 + (i * 7) % 10;
+    return {
+      n, base: 92 + i * 0.2 + (n === 11 || n === 77 ? 2.2 : 0) + Math.random() * 0.25,
+      dist: -i * 0.02,                      // grid stagger, in laps
+      lastCross: 0, lap: 0,
+      compound: i % 3 === 0 ? "MEDIUM" : "SOFT", tyreAge: 0, stintNo: 1,
+      stops: n === 44 || n === 10 ? [first, Math.min(27, first + 9)] : [first],   // laps to pit at the end of
+      retired: false,
+    };
+  });
   ingest({ drivers: DEMO_GRID.map(([n, a, fn, team, col]) => ({ driver_number: n, name_acronym: a, full_name: fn, team_name: team, team_colour: col })) });
   ingest({ stints: cars.map(c => ({ driver_number: c.n, stint_number: 1, compound: c.compound, lap_start: 1, tyre_age_at_start: 0 })) });
 
@@ -3169,21 +3477,33 @@ function startDemo() {
   let tickWall = performance.now();          // when simT last advanced
   const DEG = { SOFT: 0.065, MEDIUM: 0.038, HARD: 0.022 };
   const iso = () => new Date(t0 + simT * 1000).toISOString();
+  const race = { sc: false, vsc: false, done: new Set() };
+  const once = (key, fn) => { if (!race.done.has(key)) { race.done.add(key); fn(); } };
 
   function tick() {
     if (S.mode !== "demo") return;
     const dt = 6;                            // 6 race-seconds per real second
     simT += dt; tickWall = performance.now();
-    const batch = { intervals: [], position: [], laps: [], pit: [], race_control: [], stints: [], team_radio: [] };
+    const batch = { intervals: [], position: [], laps: [], pit: [], race_control: [], stints: [], team_radio: [], weather: [] };
     const radioSay = (n, text) => batch.team_radio.push({ driver_number: n, date: iso(), demo_text: text, recording_url: null });
 
-    for (const c of cars) {
-      if (c.retired) continue;
-      let lapTime = c.base + DEG[c.compound] * c.tyreAge * (1 + c.tyreAge / 40);
+    let aheadDist = null;                    // where the car in front got to this tick (safety-car queue)
+    for (const c of cars.filter(c => !c.retired).sort((a, b) => b.dist - a.dist)) {
+      let lapTime = c.base + DEG[c.compound] * c.tyreAge * (1 + c.tyreAge / 40)
+                  + Math.max(0, 30 - c.lap) * 0.07;   // fuel: ~2s a lap heavier at the start than the end
       // scripted battle: NOR pressures VER mid-race
       if (c.n === 1 && simT > 500 && simT < 1400) lapTime -= 0.55;
       lapTime += (Math.random() - 0.5) * 0.5;
+      if (race.vsc) lapTime *= 1.35;
+      if (race.sc) {
+        // behind the safety car the field closes up: no slower than SC pace,
+        // no faster than racing pace, and no closer than ~half a second
+        // the leader follows the SC; the rest catch the queue at racing pace and never pass
+        const step = aheadDist == null ? dt / 135 : Math.max(0.0001, Math.min(dt / lapTime, aheadDist - 0.006 - c.dist));
+        lapTime = dt / step;
+      }
       c.dist += dt / lapTime;
+      aheadDist = c.dist;
 
       const lapNow = Math.floor(c.dist) + 1;
       if (lapNow > c.lap && c.dist > 0) {
@@ -3191,18 +3511,21 @@ function startDemo() {
         // or every lap would be a whole number of ticks (all 1:30.000 / 1:36.000)
         const crossT = simT - (c.dist - Math.floor(c.dist)) * lapTime;
         if (c.lap >= 1) {
-          batch.laps.push({ driver_number: c.n, lap_number: c.lap, lap_duration: +(crossT - c.lastCross).toFixed(3),
+          // like OpenF1, lap 1 (from the grid) has no time
+          batch.laps.push({ driver_number: c.n, lap_number: c.lap, lap_duration: c.lap === 1 ? null : +(crossT - c.lastCross).toFixed(3),
                             date_start: new Date(t0 + c.lastCross * 1000).toISOString() });
           c.tyreAge++;
         }
         c.lastCross = crossT;
         c.lap = lapNow;
+        // OpenF1 opens each lap's row as it starts; the time lands when it ends
+        batch.laps.push({ driver_number: c.n, lap_number: c.lap, lap_duration: null, date_start: new Date(t0 + crossT * 1000).toISOString() });
 
-        if (!c.pitted && c.lap === c.pitLap + 1) {
-          c.pitted = true;
+        if (c.stops.length && c.lap === c.stops[0] + 1) {
+          c.stops.shift();
           const stop = 20 + Math.random() * 4;
-          c.dist -= stop / lapTime;
-          c.compound = c.compound === "SOFT" ? "MEDIUM" : "HARD";
+          c.dist -= stop / lapTime;                 // in laps: cheaper under a safety car, when laps are slow
+          c.compound = c.stintNo >= 2 ? "SOFT" : c.compound === "SOFT" ? "MEDIUM" : "HARD";
           c.tyreAge = 0; c.stintNo++;
           batch.pit.push({ driver_number: c.n, lap_number: c.lap, pit_duration: stop * 0.11 + 2, date: iso() });
           batch.stints.push({ driver_number: c.n, stint_number: c.stintNo, compound: c.compound, lap_start: c.lap, tyre_age_at_start: 0 });
@@ -3211,10 +3534,33 @@ function startDemo() {
       }
     }
 
-    const order = cars.filter(c => !c.retired).sort((a, b) => b.dist - a.dist);
+    // the script, keyed to the leader's lap
+    const running = cars.filter(c => !c.retired).sort((a, b) => b.dist - a.dist);
+    const lead = running[0].lap;
+    const rc = (m, extra) => batch.race_control.push({ date: iso(), lap_number: lead, category: "Other", message: m, ...extra });
+    if (lead >= 13) once("law-out", () => {
+      const law = cars.find(c => c.n === 30);
+      law.retired = true;
+      rc("CAR 30 (LAW) STOPPED ON TRACK AT TURN 9", { driver_number: 30 });
+      rc("SAFETY CAR DEPLOYED", { category: "SafetyCar" });
+      race.sc = true;
+      // anyone due to stop in the next few laps takes the cheap stop now
+      for (const c of cars) if (!c.retired && c.stops.length && c.stops[0] - c.lap <= 6) c.stops[0] = c.lap;
+    });
+    if (lead >= 15) once("sc-in", () => rc("SAFETY CAR IN THIS LAP", { category: "SafetyCar" }));
+    if (lead >= 16) once("sc-off", () => { race.sc = false; rc("TRACK CLEAR", { category: "Flag", flag: "GREEN" }); });
+    if (lead >= 18) once("pen", () => rc("FIA STEWARDS: 5 SECOND TIME PENALTY FOR CAR 63 (RUS) - LEAVING THE TRACK AND GAINING AN ADVANTAGE", { driver_number: 63 }));
+    if (lead >= 23) once("vsc", () => { race.vsc = true; rc("VIRTUAL SAFETY CAR DEPLOYED", { category: "SafetyCar" }); });
+    if (lead >= 24) once("vsc-end", () => { race.vsc = false; rc("VIRTUAL SAFETY CAR ENDING", { category: "SafetyCar" }); });
+    for (let l = 4; l <= lead; l += 4) once("wx" + l, () =>
+      batch.weather.push({ date: iso(), air_temperature: +(24 - l * 0.06).toFixed(1), track_temperature: +(41 - l * 0.2).toFixed(1), rainfall: 0, wind_speed: 2.4 }));
+
+    // retired cars stay classified at the back
+    const order = [...running, ...cars.filter(c => c.retired)];
     const leader = order[0];
     order.forEach((c, i) => {
       batch.position.push({ driver_number: c.n, position: i + 1, date: iso() });
+      if (c.retired) return;
       const lapsBehind = leader.dist - c.dist;
       const gapS = lapsBehind * c.base;
       const ahead = i > 0 ? order[i - 1] : null;
@@ -3408,13 +3754,16 @@ window.addEventListener("resize", () => { renderTrace(); renderRibbon(ribbon.row
 document.fonts?.ready.then(() => { trace.sig = null; render(); });
 
 /* ============================== tabs ==============================
-   Five views — Timing, Track, Strategy, Radio, Claude. On a phone they're a
+   Five views — Timing, Track, Strategy, Radio, Race (Claude + key moments). On a phone they're a
    bottom tab bar and one view shows at a time; on a wide screen the Timing view
-   also carries the Claude feed and team radio beside the tower. A card lists
+   also carries the Claude feed, key moments and team radio beside the tower. A card lists
    the views it belongs to in data-tabs ("wide" = also on wide Timing). */
-const TABS = ["timing", "track", "strategy", "radio", "claude"];
+const TABS = ["timing", "track", "strategy", "radio", "race"];
 const wideMQ = matchMedia("(min-width: 1100px)");
-let tab = (() => { try { const t = localStorage.getItem("apex.tab"); return TABS.includes(t) ? t : "timing"; } catch { return "timing"; } })();
+let tab = (() => {
+  try { const t = localStorage.getItem("apex.tab"); return t === "claude" ? "race" : TABS.includes(t) ? t : "timing"; }   // "claude" was the Race tab's old name
+  catch { return "timing"; }
+})();
 
 function applyTab() {
   document.body.dataset.tab = tab;
