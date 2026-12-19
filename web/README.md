@@ -8,8 +8,8 @@ No build step, no install, no Android Studio.
 Open it on Windows, your phone, anywhere with a browser.
 
 It shows live/replayed F1 timing in a broadcast-style tower — proper gaps, intervals, tyres, pit stops, a pit-wall strategy view, a gap ladder,
-the classic race trace — plus a rule-based **Race Intelligence** feed (battles, undercut/tyre-offset
-threats, tyre cliffs, flags) and optional **Claude-powered strategic insights**.
+the classic race trace, a **key moments** list — plus rule-based live signals (battles, undercut/tyre-offset
+threats, tyre cliffs) and optional **Claude insights**: conclusions drawn from the numbers, with scored predictions.
 
 Timing data comes from the community [OpenF1 API](https://openf1.org). This is an unofficial
 hobby project, not affiliated with Formula 1.
@@ -44,7 +44,7 @@ carries the Race panels and team radio beside the tower.
 | **Track** | Unwrapped lap, track gaps (wide screens), race trace, head to head |
 | **Strategy** | Pit wall, pit windows |
 | **Radio** | Team radio |
-| **Race** | Claude insights (race intelligence + ✦ Ask Claude) and key moments |
+| **Race** | Claude insights (with live signals underneath) and key moments |
 
 | Panel | What it shows |
 |---|---|
@@ -58,9 +58,9 @@ carries the Race panels and team radio beside the tower.
 | **Qualifying mode** | Q1/Q2/Q3 detection, per-segment ordering, the drop zone highlighted with each driver's gap to the cutoff. |
 | **Head to head** | Pick any two drivers (auto-follows your focused driver): gap-over-time chart, tyre/pit comparison, last-five-laps delta table. |
 | **Key moments** | The race so far, newest first: the start, passes and lead changes on track (not places swapped through the stops), pit stops with tyres and where the car rejoined, undercuts and overcuts as they settle, safety cars, red flags, penalties, retirements, fastest lap and the finish. *Key* shows the headlines, *All* the lot. Built from the data, so it's right wherever you scrub; in a replay, click one to jump there. |
-| **Race intelligence** | Forward-looking signals: battles, drivers closing in, tyre-offset threats, tyre cliffs, undercut windows. |
+| **Live signals** | Rule-based, under Claude insights: battles, drivers closing in, tyre-offset threats, tyre cliffs, undercut windows. Each has a ✦ *explain this* button. |
 | **Team radio** | Every radio clip OpenF1 publishes, playable in place and tagged with driver + lap — hear the calls the broadcast never plays. Click a driver on the timing board to spotlight their messages. |
-| **✦ Ask Claude** | Sends the current timing snapshot to Claude for a strategist's read — responses stream in live as Claude writes. Every intelligence-feed event has a ✦ button: *explain this* in plain language. When the chequered flag drops on a live/demo race, Claude writes an automatic race report. Needs your own Anthropic API key (Settings ⚙︎). |
+| **✦ Claude insights** | Conclusions, not commentary. Claude gets the timing snapshot plus numbers the app works out — clean pace with pit and safety-car laps stripped, closing rates and the lap a car reaches Overtake range, degradation and whether the tyres reach the flag, where each car rejoins if it pits now, who still owes a stop, and the net order once those stops are paid. It returns at most three insights, each a claim with its evidence and why it matters, with a confidence level — or nothing, if nothing clears the bar. When an insight implies something checkable ("NOR ahead of VER at the end of lap 23", "HAM pits by lap 20"), Claude makes a prediction; the app scores it from the timing data and keeps a running record. With auto-ask on, Claude weighs in when something changes the race (a flag, a lead change, a retirement, a stop near the front) and every six laps otherwise. At the flag it writes a race report on *why* it went the way it did. Needs your own Anthropic API key (Settings ⚙︎). |
 | **Race trace** | Every driver's gap to the leader's average pace, lap by lap — the chart that shows the *whole* race shape. Built from line-crossing times, so it starts from whichever lap you joined on and copes with OpenF1's missing lap-1 times. Hover for per-lap gaps. |
 | **Replay** | Any completed session back to 2023: scrub, play at 1×–120×. Great for testing before a race weekend. |
 | **Demo** | Fully synthetic 30-lap race through the real pipeline — works offline. Scripted to exercise everything: one- and two-stop strategies, a retirement that brings out a safety car mid pit window (cars due to stop take the cheap one), a VSC, a yellow, a penalty, backmarkers getting lapped, team radio and a cooling track. |
@@ -108,7 +108,7 @@ The connection looks after itself for a whole race:
 1. Get an API key at [platform.claude.com](https://platform.claude.com).
 2. Settings ⚙︎ → paste it, pick a model (Opus 5.5 default; Haiku 5.5 is the cheap option).
    A model saved from an older version is moved to its current equivalent automatically.
-3. Hit **✦ Ask Claude** any time, or enable auto-ask (~every 2½ min during live running).
+3. Hit **✦ Ask Claude** any time, or turn on auto-ask so Claude weighs in when something changes the race.
 
 The key is stored in your browser's localStorage only and calls go directly
 browser → api.anthropic.com. Don't paste it on a shared machine.

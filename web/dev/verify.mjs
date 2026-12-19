@@ -65,14 +65,34 @@ try {
     `data: {"type":"message_stop"}`,
     "",
   ].join("\n\n");
+  // structured (insight) requests get JSON back, streamed in two pieces like the real API
+  const stub = { insights: null };
+  const jsonSSE = obj => {
+    const txt = JSON.stringify(obj), cut = Math.floor(txt.length / 2);
+    return [
+      `data: {"type":"message_start","message":{"model":"claude-test-model"}}`,
+      ...[txt.slice(0, cut), txt.slice(cut)].map(t => `data: ${JSON.stringify({ type: "content_block_delta", delta: { type: "text_delta", text: t } })}`),
+      `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}`, `data: {"type":"message_stop"}`, "",
+    ].join("\n\n");
+  };
+  const none = { kind: "none", driver: "", other: "", lap: 0 };
+  const defaultInsights = () => ({ insights: [
+    { claim: "NOR's real race is against the clock, not VER", evidence: "0.5s/lap quicker over 3 clean laps; 1.8s gap → inside 1s by L9",
+      so_what: "Expect the lead to change before the stops", confidence: "high", drivers: ["NOR", "VER"],
+      prediction: { kind: "ahead_by_lap", driver: "NOR", other: "VER", lap: 9 } },
+    { claim: "VER keeps track position through the stops", evidence: "pit now rejoins P2, 3.1s clear of LEC", so_what: "A wrong call on purpose",
+      confidence: "low", drivers: ["VER"], prediction: { kind: "ahead_by_lap", driver: "VER", other: "NOR", lap: 11 } },
+  ] });
   const claudeCalls = [];   // every request the app sends to the (stubbed) Anthropic API
-  await page.route("**/api.anthropic.com/**", route => {
+  const claudeStub = async (route, calls = claudeCalls) => {
     const req = route.request();
     let body = {};
     try { body = JSON.parse(req.postData() || "{}"); } catch {}
-    claudeCalls.push({ headers: req.headers(), body });
+    calls.push({ headers: req.headers(), body });
+    if (body.output_config?.format) return route.fulfill({ status: 200, contentType: "text/event-stream", body: jsonSSE(stub.insights || defaultInsights()) });
     return route.fulfill({ status: 200, contentType: "text/event-stream", body: sse });
-  });
+  };
+  await page.route("**/api.anthropic.com/**", route => claudeStub(route));
 
   /* ---- 1. replay path against the mock OpenF1 API ---- */
   await page.goto(`${BASE}/index.html?api=${BASE}/v1`);
@@ -268,21 +288,49 @@ try {
     await page.evaluate(() => localStorage.getItem("apex.model")) === "claude-test-model");
 
   await tab("race");
+  check("ai: empty state invites a question", /Ask Claude/.test(await page.textContent("#aiEmpty")));
   await page.click("#btnAsk");
   await page.waitForTimeout(1200);
-  const aiCards = await page.locator("#aiFeed .ai-card").count();
-  check("ai: card appears after Ask Claude", aiCards === 1);
-  const aiBody = aiCards ? await page.locator("#aiFeed .ai-card .body").first().innerHTML() : "";
-  check("ai: streamed markdown rendered", aiBody.includes("<b>Undercut watch</b>") && aiBody.includes("pit-loss window"), aiBody.slice(0, 80));
-  // thinking models: low effort, and a token cap with room to think before answering
   const ask = claudeCalls[0]?.body || {};
-  check("ai: request uses low effort", ask.output_config?.effort === "low", JSON.stringify(ask.output_config));
+  const askText = ask.messages?.[0]?.content || "";
+  check("ai: insights asked for as structured JSON", ask.output_config?.format?.type === "json_schema"
+    && ask.output_config.format.schema?.properties?.insights?.items?.required?.includes("so_what"), JSON.stringify(ask.output_config).slice(0, 100));
+  check("ai: insights ask at medium effort", ask.output_config?.effort === "medium", ask.output_config?.effort);
+  check("ai: strategist prompt bars restating the tower", /Never repeat/.test(ask.system || "") && /silence beats filler/.test(ask.system || ""));
+  check("ai: derived numbers sent with the brief", /DERIVED NUMBERS/.test(askText) && /pit now → P\d+/.test(askText) && /Pace by compound/.test(askText), askText.slice(askText.indexOf("DERIVED"), askText.indexOf("DERIVED") + 80));
+  const ci = page.locator("#aiList .ci");
+  check("ai: one card per insight", await ci.count() === 2, String(await ci.count()));
+  const ci0 = (await ci.first().innerText()).replace(/\s+/g, " ");
+  check("ai: card shows claim, evidence and so-what", /real race is against the clock/.test(ci0) && /inside 1s by L9/.test(ci0) && /lead to change/.test(ci0), ci0.slice(0, 120));
+  check("ai: confidence shown", /high confidence/i.test(ci0));
+  check("ai: prediction pending until its lap", await page.locator("#aiList .ci-pred").count() === 2 && !(await page.locator("#aiList .ci-pred.right, #aiList .ci-pred.wrong").count()));
+  // play the race on: predictions are scored from the data
+  await page.locator("#scrub").evaluate(el => { el.value = el.max; el.dispatchEvent(new Event("input")); });
+  await page.waitForTimeout(700);
+  check("ai: predictions scored from the data", await page.locator("#aiList .ci-pred.right").count() === 1 && await page.locator("#aiList .ci-pred.wrong").count() === 1);
+  check("ai: track record shown", /Predictions 1\/2/.test(await page.textContent("#aiMeta")), await page.textContent("#aiMeta"));
+  await page.locator("#scrub").evaluate(el => { el.value = 300; el.dispatchEvent(new Event("input")); });
+  await page.waitForTimeout(700);
+  check("ai: insights survive scrubbing back", await page.locator("#aiList .ci").count() === 2);
+  await page.locator("#scrub").evaluate(el => { el.value = 600; el.dispatchEvent(new Event("input")); });
+  await page.waitForTimeout(500);
+  // nothing worth saying: no card, and the header says it checked
+  stub.insights = { insights: [] };
+  await page.click("#btnAsk");
+  await page.waitForTimeout(1000);
+  check("ai: an empty answer adds no card", await page.locator("#aiList .ci").count() === 2);
+  check("ai: header notes the empty check", /nothing new/.test(await page.textContent("#aiMeta")), await page.textContent("#aiMeta"));
+  check("ai: earlier insights fed back to avoid repeats", /Your earlier insights/.test(claudeCalls[1]?.body?.messages?.[0]?.content || ""));
+  claudeCalls.splice(1, 1);   // keep the indices below as they were
+  stub.insights = null;
   check("ai: token cap leaves room for thinking", ask.max_tokens >= 8000, String(ask.max_tokens));
   check("ai: no fallbacks for a model without them", !("fallbacks" in ask) && !claudeCalls[0]?.headers["anthropic-beta"]);
 
   // Opus 5.5 gets server-side refusal fallbacks (beta header + fallbacks: "default")
   await page.evaluate(() => localStorage.setItem("apex.model", "claude-opus-5-5"));
   await page.evaluate(() => addInsight({ icon: "⚔️", prio: 2, title: "Battle for P1", desc: "Verification battle event." }));
+  await page.click("#signals summary");
+  check("signals: rule-based feed sits under Live signals", await page.isVisible("#feed .insight"));
   await page.locator("#feed .explain").first().click();
   await page.waitForTimeout(1200);
   const explainHdr = await page.locator("#aiFeed .ai-card .hdr b").first().textContent();
@@ -485,7 +533,12 @@ try {
   {
     const ff = await browser.newPage({ viewport: { width: 1360, height: 900 } });
     ff.on("pageerror", e => pageErrors.push("pageerror (demo ff): " + e.message));
+    const ffCalls = [];
+    stub.insights = { insights: [] };
+    await ff.route("**/api.anthropic.com/**", route => claudeStub(route, ffCalls));
     await ff.addInitScript(() => {
+      localStorage.setItem("apex.anthropicKey", "sk-test-not-real");
+      localStorage.setItem("apex.autoAI", "1");
       const si = window.setInterval;
       window.setInterval = (f, ms, ...a) => si(f, ms === 1000 ? 15 : ms === 10000 ? 150 : ms, ...a);
     });
@@ -525,6 +578,16 @@ try {
     check("demo ff: track cools as the race goes on", d.wx < 41, String(d.wx));
     check("demo ff: no passes behind the safety car", d.scPasses.length === 0, d.scPasses.join(", "));
     check("demo ff: race signals raised", d.insights > 5, String(d.insights));
+    const asks = ffCalls.filter(c => c.body.output_config?.format).map(c => {
+      const txt = c.body.messages?.[0]?.content || "";
+      return { lap: +(txt.match(/\nLap (\d+)/) || [])[1], why: (txt.match(/Why you're being asked now: (.*)/) || [])[1] || "" };
+    });
+    check("auto-ask: Claude weighs in through the race", asks.length >= 3 && asks.length <= 15, asks.map(a => `L${a.lap}`).join(" "));
+    check("auto-ask: triggered by the safety car", asks.some(a => /Safety car/.test(a.why)), asks.map(a => a.why).join(" | ").slice(0, 160));
+    check("auto-ask: at most once a lap", new Set(asks.map(a => a.lap)).size === asks.length);
+    for (let i = 0; i < 40 && !ffCalls.some(c => /race just finished/.test(c.body.messages?.[0]?.content || "")); i++) await ff.waitForTimeout(250);
+    check("auto-ask: race report at the flag", ffCalls.some(c => /race just finished/.test(c.body.messages?.[0]?.content || "")));
+    stub.insights = null;
     await ff.close();
   }
 
