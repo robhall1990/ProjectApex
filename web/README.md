@@ -7,7 +7,7 @@ One self-contained web page: **`index.html`** (plus its bundled timing font in `
 No build step, no install, no Android Studio.
 Open it on Windows, your phone, anywhere with a browser.
 
-It shows live/replayed F1 timing in a broadcast-style tower — proper gaps, intervals, tyres, pit stops, a pit-wall strategy view, a gap ladder,
+It shows live/replayed F1 timing in a broadcast-style tower — proper gaps, intervals, tyres, pit stops, a pit-wall strategy view, a lap ring showing every car on track,
 the classic race trace, a **key moments** list — plus rule-based live signals (battles, undercut/tyre-offset
 threats, tyre cliffs) and optional **Claude insights**: conclusions drawn from the numbers, with scored predictions.
 
@@ -40,8 +40,8 @@ carries the Race panels and team radio beside the tower.
 
 | View | Panels |
 |---|---|
-| **Timing** | Unwrapped lap, the story right now, timing tower (+ Race panels and radio on wide screens) |
-| **Track** | Unwrapped lap, track gaps (wide screens), race trace, head to head |
+| **Timing** | Track position, the story right now, timing tower (+ Race panels and radio on wide screens) |
+| **Track** | Track position, race trace, head to head |
 | **Strategy** | Pit wall, pit windows |
 | **Radio** | Team radio |
 | **Race** | Claude insights (with live signals underneath) and key moments |
@@ -51,8 +51,7 @@ carries the Race panels and team radio beside the tower.
 | **Timing tower** | Broadcast-style: position (with ▲▼ places gained/lost), team colour, interval (amber inside a second — Overtake Mode range) and gap to leader, last lap (purple = session best, green = personal best), round tyre badge + age, pit count. On a phone an *Interval / To leader* toggle picks which gap shows. In practice/quali: best lap + delta ordering. Tap any driver to follow them across every view. |
 | **The story right now** | One line saying what matters this moment: a safety car or red flag, the closest fight near the front (with how the gap has moved over the last few laps), whoever is closing fastest, or who leads. In qualifying, the drop zone; in practice, the fastest time; after the flag, the winner. |
 | **Pit wall** | One car's strategy at a glance (follows your focused driver, else P2): position, pace difference to the car ahead over the last three laps, the lap they'd reach Overtake Mode range at that rate (or, for the leader, when the car behind would); the gap over the last ten laps with the <1s zone marked; where they'd rejoin if they pitted this lap; and every car's tyre stints across the race. |
-| **Unwrapped lap** | The lap laid flat, start/finish at both ends, with every car where it is right now — placed from timing (the leader's time since the line, everyone else their gap behind), so it works without GPS data. Cars glide between updates; lapped cars show hollow. Tap a car to follow it. |
-| **Track gaps** | The field laid out on a strip where distance = time gap (√ scale so battles stay readable). Wide screens only — on a phone the unwrapped lap does this job. |
+| **Track position** | The lap as a ring — start/finish at 12 o'clock, cars running clockwise — with every car where it is right now, placed from timing (the leader's time since the line, everyone else their gap behind), so it works without GPS data. The middle shows the lap, the leader's last lap and your followed car's gap. Cars glide between updates; lapped cars show hollow. On a wide screen every car that fits is labelled and a side panel lists who's within a second of whom; on a phone only the leader, the car you follow and its neighbours are labelled. Tap a car to follow it. |
 | **Weather** | Track/air temperature and rain in the header, straight from the circuit. |
 | **Pit windows** | Live pit-stop model: observed tyre degradation (s/lap), projected pit windows, and undercut reads — "NOR jumps VER in ~2 laps if he pits now". |
 | **Qualifying mode** | Q1/Q2/Q3 detection, per-segment ordering, the drop zone highlighted with each driver's gap to the cutoff. |
