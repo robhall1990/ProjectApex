@@ -47,6 +47,15 @@ not boxed, and nothing scrolls inside the page.
 | **Radio** | Team radio | Team radio |
 | **Race** | Claude insights (with live signals underneath) and key moments | Claude insights beside every key moment |
 
+**Design.** A pit-wall monitor: the interface is monochrome, white on asphalt, so
+colour only ever means something about the race. That covers team colours, tyre
+compounds, purple and green lap times, flags, and red for LIVE. Type is one family:
+Barlow Condensed for data and headings, Barlow for reading. Cars within a second of the
+car ahead are chained in the tower's gutter. When positions change, the cars that moved
+slide to their new rows (the only animation in the app; off with reduced motion). The
+race trace treats safety-car and VSC laps as neutral, shaded in faint yellow, so the lines
+show the pack closing up rather than a 40-second cliff.
+
 | Panel | What it shows |
 |---|---|
 | **Timing tower** | Broadcast-style: position (with ▲▼ places gained/lost), team colour, interval (amber inside a second — Overtake Mode range) and gap to leader, last lap (purple = session best, green = personal best), round tyre badge + age, pit count. On a phone an *Interval / To leader* toggle picks which gap shows. In practice/quali: best lap + delta ordering. Tap any driver to follow them across every view. |
