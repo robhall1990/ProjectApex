@@ -682,6 +682,14 @@ try {
     await page.waitForTimeout(300);
     const gear = await page.locator("#btnSettings").boundingBox();
     check(`mobile: header fits at ${w}px`, !!gear && gear.x + gear.width <= w, JSON.stringify(gear));
+    // a flag chip mustn't squeeze the session name down to a few letters
+    const worst = await page.evaluate(async () => {
+      const keep = S.flag; let min = 1e9;
+      for (const f of ["SC", "VSC", "YELLOW", "RED"]) { S.flag = f; render(); min = Math.min(min, document.querySelector("#boardTitle").getBoundingClientRect().width); }
+      S.flag = keep; render(); return min;
+    });
+    const gear2 = await page.locator("#btnSettings").boundingBox();
+    check(`mobile: session name readable with a flag out at ${w}px`, worst >= 100 && gear2.x + gear2.width <= w, `${worst.toFixed(0)}px`);
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await tab("strategy");

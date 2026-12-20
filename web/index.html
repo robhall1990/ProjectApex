@@ -368,6 +368,7 @@
     .picker .btn { height: 40px; flex: 1 1 auto; }
     .chips { flex-wrap: nowrap; gap: 5px; flex: none; margin-left: 0; }
     #chipWx, #chipClock { display: none !important; }
+    body.flagged .brand { display: none; }          /* a flag is out: it gets the wordmark's space, not the session name */
     .chip.sync-ok .lbl { display: none; }
     .tabs {
       position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; margin: 0; padding: 0 0 env(safe-area-inset-bottom);
@@ -394,6 +395,7 @@
   @media (max-width: 379px) {
     .brand { display: none; }                    /* the smallest phones: the session name needs the room */
     header { column-gap: 6px; }
+    body.flagged #chipLap .tot { display: none; }  /* a flag is out: "L21" alone, so the session name stays readable */
   }
   @media (min-width: 900px) { #gapMode { display: none; } }
   @media (max-width: 899px) { body:not([data-race]) #gapMode { display: none; } }
@@ -1346,7 +1348,7 @@ function renderHeader() {
   const qi = qualiInfo();
   if (S.isRace && S.maxLap > 0) {
     lapChip.style.display = "";
-    setHTML(lapChip, `<span class="full">Lap </span><span class="short">L</span>${S.maxLap}${S.totalLaps ? " / " + S.totalLaps : ""}${S.chequered ? '<span class="full"> · finished</span>' : ""}`);
+    setHTML(lapChip, `<span class="full">Lap </span><span class="short">L</span>${S.maxLap}${S.totalLaps ? `<span class="tot"> / ${S.totalLaps}</span>` : ""}${S.chequered ? '<span class="full"> · finished</span>' : ""}`);
   } else if (qi) {
     lapChip.style.display = "";
     setHTML(lapChip, `Q${qi.active + 1}` + (qi.cutN != null ? `<span class="full"> · cut P${qi.cutN}</span>` : ""));
@@ -1358,8 +1360,10 @@ function renderHeader() {
     flagChip.className = "chip flag-" + S.flag;
     setHTML(flagChip, S.flag === "SC" ? '<span class="full">SAFETY CAR</span><span class="short">SC</span>'
       : S.flag === "VSC" ? '<span class="full">VIRTUAL SC</span><span class="short">VSC</span>'
+      : S.flag === "YELLOW" ? '<span class="full">YELLOW FLAG</span><span class="short">YEL</span>'
       : esc(S.flag) + '<span class="full"> FLAG</span>');
   } else flagChip.style.display = "none";
+  document.body.classList.toggle("flagged", !!S.flag);                  // phones: the wordmark makes room
 
   const wx = $("#chipWx");
   if (S.weather && (S.weather.track_temperature != null || S.weather.air_temperature != null)) {
