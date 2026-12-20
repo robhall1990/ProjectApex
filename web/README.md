@@ -74,8 +74,13 @@ carries the Race panels and team radio beside the tower.
   "Stay signed in" stores your credentials in this browser only; leave it unticked on a
   shared machine. There's also an *Advanced: paste a token manually* option if you'd rather
   manage the token yourself.
-- Without sign-in the app still works — replay and demo are fully available; live-session
-  requests are just rejected or delayed until shortly after the session.
+- **Without sign-in (the free tier)** everything but live timing works: every session from
+  2023 on replays in full, and the demo needs nothing at all. The app is built to sit inside
+  the free tier's rate limit — it paces itself to about three requests a second, never asks
+  for the same list twice, and retries a 429 with backoff instead of failing the load (a full
+  race replay takes ~5 s). If you open a session that's live, or OpenF1 is closed to free
+  users while one runs, it says so, checks back once a minute rather than polling, and loads
+  the full replay by itself as soon as OpenF1 releases it after the flag.
 - Data typically appears on OpenF1 with a few seconds' delay vs. the TV feed.
 
 ### Real-time push (MQTT) — the CORS-proof live channel

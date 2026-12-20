@@ -808,7 +808,7 @@ const S = {
   insights: [],
   seenInsightKeys: new Map(),      // key -> expiry ts
   cursors: {},
-  pollTimer: null, pollCount: 0, backoff: 0, lastDataAt: 0,
+  pollTimer: null, pollCount: 0, backoff: 0, lastDataAt: 0, freeWait: false, polling: false,
   mqtt: null, mqttBuf: null, mqttFlushTimer: null, mqttWatchdog: null, transport: null,
   push: null,                      // live push session: {direct, attempt, state, retryTimer, rotateTimer}
   replay: null,                    // {log:[], ptr, t0, t1, t, playing, timer}
@@ -828,7 +828,7 @@ function resetData() {
     flag: null, chequered: false, maxLap: 0, totalLaps: null,
     weather: null, firstPos: new Map(), focus: null,
     h2hA: null, h2hB: null, h2hManual: false,
-    insights: [], seenInsightKeys: new Map(), cursors: {}, pollCount: 0, backoff: 0, lastDataAt: 0,
+    insights: [], seenInsightKeys: new Map(), cursors: {}, pollCount: 0, backoff: 0, lastDataAt: 0, freeWait: false, polling: false,
     clock: { dataT: 0, wallT: 0 },
   });
   S.dataVersion++;
@@ -848,15 +848,64 @@ function stopEngines() {
 }
 
 /* ============================== OpenF1 client ============================== */
+/* Kind to the free tier: OpenF1's unauthenticated API throttles (429) quick
+   repeats, so identical requests share one fetch, slow-changing lists
+   (meetings, sessions) are remembered briefly, requests are paced when not
+   signed in, and a 429 is retried with backoff instead of failing the load.
+   OpenF1 answers "no results" with a 404, which simply means [] here. */
+const ofShared = new Map();                    // url -> { p: Promise, until: ms }
+const OF_KEEP_MS = { "/meetings": 300000, "/sessions": 60000 };
+const ofQ = { active: 0, last: 0, waiting: [], timer: null };
+// ~3 requests a second keeps OpenF1's free tier from throttling at all (tested
+// against the live API); a self-hosted ?api= or a paid account isn't held back
+const OF_FREE_HOST = /(^|\.)openf1\.org$/.test(new URL(API_BASE).hostname);
+const OF_PACE = () => (OF_FREE_HOST && !of1.signedIn()) ? { max: 3, gap: 340 } : { max: 6, gap: 0 };
+function ofKick() {
+  if (ofQ.timer) return;
+  const { max, gap } = OF_PACE();
+  while (ofQ.waiting.length && ofQ.active < max) {
+    const wait = ofQ.last + gap - Date.now();
+    if (wait > 0) { ofQ.timer = setTimeout(() => { ofQ.timer = null; ofKick(); }, wait); return; }
+    ofQ.active++; ofQ.last = Date.now();
+    ofQ.waiting.shift()();
+  }
+}
+const ofSlot = () => new Promise(go => { ofQ.waiting.push(go); ofKick(); });
+
 async function of(path, params = {}) {
   const url = new URL(API_BASE + path);
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) url.searchParams.set(k, v);
-  const headers = {};
-  const tok = await of1Bearer();
-  if (tok) headers["Authorization"] = "Bearer " + tok;
-  const res = await fetch(url, { headers });
-  if (!res.ok) { const e = new Error("OpenF1 " + res.status); e.status = res.status; throw e; }
-  return res.json();
+  const key = url.toString(), now = Date.now();
+  const hit = ofShared.get(key);
+  if (hit && (hit.until === 0 || hit.until > now)) return hit.p;
+  const keep = OF_KEEP_MS[path] || 0;
+  const entry = { until: 0, p: null };
+  entry.p = ofFetch(url).then(rows => {
+    if (keep) entry.until = Date.now() + keep; else if (ofShared.get(key) === entry) ofShared.delete(key);
+    return rows;
+  }, e => { if (ofShared.get(key) === entry) ofShared.delete(key); throw e; });
+  ofShared.set(key, entry);
+  return entry.p;
+}
+async function ofFetch(url) {
+  for (let attempt = 0; ; attempt++) {
+    await ofSlot();
+    let res;
+    try {
+      const headers = {};
+      const tok = await of1Bearer();
+      if (tok) headers["Authorization"] = "Bearer " + tok;
+      res = await fetch(url, { headers });
+    } finally { ofQ.active--; ofKick(); }
+    if (res.status === 404) return [];
+    if (res.status === 429 && attempt < 3) {
+      const ra = parseFloat(res.headers.get("retry-after"));
+      await new Promise(r => setTimeout(r, isFinite(ra) ? ra * 1000 : 1200 * 2 ** attempt));
+      continue;
+    }
+    if (!res.ok) { const e = new Error("OpenF1 " + res.status); e.status = res.status; throw e; }
+    return res.json();
+  }
 }
 
 /* ============================== MQTT-over-WebSocket client ==============================
@@ -1244,6 +1293,14 @@ function computeRows() {
         posDelta: (first != null && e.pos != null && rank < 99) ? first - rank : null,
       });
     });
+    // OpenF1 sometimes publishes an interval with a null gap_to_leader (seen at
+    // the 2026 Abu Dhabi GP): the gap is still the car ahead's plus the interval
+    for (let i = 1; i < rows.length; i++) {
+      const r = rows[i], a = rows[i - 1];
+      if (r.gap != null || typeof r.interval !== "number") continue;
+      if (a.gap === "LEADER") r.gap = r.interval;
+      else if (typeof a.gap === "number") r.gap = +(a.gap + r.interval).toFixed(3);
+    }
   } else {
     const qi = qualiInfo();
     const entries = [...S.drivers.keys()].map(n => ({
@@ -3387,6 +3444,7 @@ async function loadLatest() {
   } catch (e) {
     // REST discovery blocked (live-session CORS lockdown): go straight to push
     if (cfg.useMqtt && cfg.mqttUrl && of1.signedIn()) { goLivePush(); return true; }
+    if (freeLocked(e, loadLatest)) return false;
     apiTrouble(e);
   }
   return false;
@@ -3400,7 +3458,7 @@ async function loadSession(sessionKey) {
   try {
     const rows = await of("/sessions", { session_key: sessionKey });
     ses = rows[0];
-  } catch (e) { apiTrouble(e); return; }
+  } catch (e) { if (!freeLocked(e, () => loadSession(sessionKey))) apiTrouble(e); return; }
   if (ep !== S.epoch) return;
   if (!ses) { toast("Session not found"); return; }
   S.session = ses;
@@ -3429,6 +3487,25 @@ async function loadSession(sessionKey) {
 
 function banner(html) { const b = $("#banner"); if (html) { b.innerHTML = html; b.style.display = "block"; } else b.style.display = "none"; }
 
+// Not signed in and OpenF1 refused even the basics (it closes the whole API to
+// free users while a session is live): say so, and try again every minute —
+// once the session ends the replay loads without anyone touching anything.
+let lockedRetry = null;
+function freeLocked(e, retry) {
+  if (!(e && (e.status === 401 || e.status === 403)) || of1.signedIn()) return false;
+  banner(`🔒 OpenF1 is closed to free users while a session is live. Free access returns once it ends — leave this open and Apex loads the replay by itself. Live timing needs a paid account (Settings ⚙︎).` + demoOffer());
+  clearTimeout(lockedRetry);
+  const ep = S.epoch;
+  lockedRetry = setTimeout(() => { if (S.epoch === ep && S.mode === "idle" && !of1.signedIn()) retry().catch(() => {}); }, 60000);
+  return true;
+}
+const demoOffer = () => ' <button class="banner-act" data-act="demo">▶ Demo</button>';
+const freeWaitBanner = () => {
+  const ses = S.session; if (!ses) return;
+  const end = Date.parse(ses.date_end), started = Date.now() >= Date.parse(ses.date_start);
+  banner(`🔓 Free OpenF1 data covers finished sessions — live timing needs a paid account (Settings ⚙︎). ${esc(ses.session_name)} at ${esc(ses.circuit_short_name)} ${started ? "is on now" : "starts " + esc(new Date(Date.parse(ses.date_start)).toLocaleString())}; leave this open and the full replay loads by itself once OpenF1 releases it${isFinite(end) ? ", usually soon after " + esc(new Date(end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })) : ""}.` + demoOffer());
+};
+
 // during a live session REST is CORS-blocked, but MQTT push isn't — offer it
 const pushOffer = () => (cfg.useMqtt && cfg.mqttUrl && of1.signedIn())
   ? ' <button class="banner-act" data-act="push">▶ Go live via push</button>' : "";
@@ -3437,7 +3514,7 @@ function apiTrouble(e) {
   if (e && (e.status === 401 || e.status === 403)) {
     banner((of1.signedIn()
       ? `🔐 OpenF1 rejected the request (${e.status}) even though you're signed in. During a live session the REST API is blocked in browsers (CORS) — real-time timing comes over MQTT push instead.`
-      : `🔐 OpenF1 rejected the request (${e.status}). Real-time data during a live session needs a paid OpenF1 account — sign in under Settings ⚙︎. Completed sessions are free — try Replay after the session, or Demo mode now.`) + pushOffer());
+      : `🔒 OpenF1 is closed to free users while a session is live — free access returns once it ends. Live timing needs a paid account (Settings ⚙︎).`) + pushOffer() + (of1.signedIn() ? "" : demoOffer()));
   } else if (e && e.status === 429) {
     banner("🐢 OpenF1 rate limit hit — polling slowed down automatically.");
   } else {
@@ -3450,6 +3527,7 @@ $("#banner").addEventListener("click", e => {
   const b = e.target.closest(".banner-act");
   if (b && b.dataset.act === "push") goLivePush();
   if (b && b.dataset.act === "reconnect") reconnectPushNow(true);
+  if (b && b.dataset.act === "demo") startDemo();
 });
 
 /* ---------- live: MQTT push preferred, REST polling as fallback ---------- */
@@ -3457,7 +3535,7 @@ function startLive() {
   S.mode = "live";
   banner(null); render();
   if (cfg.useMqtt && cfg.mqttUrl && of1.signedIn()) startLiveMqtt();
-  else startPolling();
+  else { S.freeWait = !of1.signedIn(); startPolling(); }
 }
 
 function startPolling() {
@@ -3660,6 +3738,9 @@ async function pollTick() {
   if (!S.session || S.mode !== "live") return;
   if (S.backoff > 0) { S.backoff--; return; }
   const ep = S.epoch;
+  if (S.freeWait) return freeWaitProbe(ep);
+  if (S.polling) return;          // the last round is still out (paced / retrying a 429)
+  S.polling = true;
   S.pollCount++;
   const batch = {};
   try {
@@ -3690,6 +3771,25 @@ async function pollTick() {
     const got = Object.values(batch).some(a => a && a.length);
     if (got) { S.lastDataAt = Date.now(); banner(null); }   // only clear the countdown/error banner once real data flows
   } catch (e) { /* individual errors handled below */ }
+  finally { if (ep === S.epoch) S.polling = false; }
+}
+// Not signed in during a live (or upcoming) session: OpenF1 keeps real-time
+// data for paid accounts, so rather than polling seven endpoints every few
+// seconds, ask one cheap question about once a minute. Once OpenF1 answers
+// (no longer 401/403): if the session is over, load the full replay; if it is
+// still running (the API was left open, or it's a self-hosted ?api=), poll.
+const FREE_PROBE_TICKS = () => Math.max(1, Math.round(60 / cfg.pollSec));
+async function freeWaitProbe(ep) {
+  const ses = S.session;
+  try { await of("/laps", { session_key: ses.session_key, lap_number: 1 }); }
+  catch (e) {                                   // locked (or offline): say so, ask again in a minute
+    if (ep !== S.epoch) return;
+    if (e.status === 401 || e.status === 403) freeWaitBanner(); else apiTrouble(e);
+    S.backoff = FREE_PROBE_TICKS() - 1; return;
+  }
+  if (ep !== S.epoch || !S.freeWait) return;
+  if (Date.now() > Date.parse(ses.date_end)) { stopEngines(); S.freeWait = false; startReplay(ses.session_key, S.epoch); return; }
+  S.freeWait = false; pollTick();
 }
 function swallow(e) {
   if (e && e.status === 429) { S.backoff = 5; apiTrouble(e); }
@@ -3697,6 +3797,7 @@ function swallow(e) {
     // token may have been invalidated server-side — drop it so the next
     // request re-authenticates from stored credentials
     if (of1.user && of1.pass && of1.token) { of1.token = ""; of1.exp = 0; }
+    if (!of1.signedIn() && S.mode === "live") { S.freeWait = true; freeWaitBanner(); return; }
     apiTrouble(e); S.backoff = 3;
   }
 }
@@ -4034,6 +4135,7 @@ $("#btnOF1Login").addEventListener("click", async () => {
     renderOF1Status();
     toast("Signed in to OpenF1 ✓");
     if (S.mode === "idle" || !S.session) loadLatest().catch(() => {});
+    else if (S.freeWait) loadSession(S.session.session_key);   // was waiting out the free tier: go live properly
   } catch (e) {
     $("#of1Status").className = "of1-status err";
     $("#of1Status").textContent = e.status === 401 ? "✗ Wrong email or password." : "✗ " + e.message;

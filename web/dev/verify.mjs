@@ -439,6 +439,84 @@ try {
   check("live: freshness chip green", ((await page.textContent("#chipSync")) || "").includes("updating"));
   await page.screenshot({ path: `${SHOT}/live.png`, fullPage: true });
 
+  /* ---- 1c-free. the free (unauthenticated) OpenF1 tier ----
+     No sign-in anywhere here. Polls run every 100ms and the one-minute
+     retry is 300ms, so the minute-long waits play out in a second. */
+  {
+    await page.evaluate(() => stopEngines());   // quiet the main page so its live polling doesn't eat the injected 429s
+    const fp = await browser.newPage({ viewport: { width: 1300, height: 900 } });
+    fp.on("pageerror", e => check("free tier: no page errors", false, String(e)));
+    await fp.addInitScript(() => {
+      const si = window.setInterval, st = window.setTimeout;
+      window.setInterval = (f, ms, ...a) => si(f, ms === 5000 ? 100 : ms, ...a);
+      window.setTimeout = (f, ms, ...a) => st(f, ms === 60000 ? 300 : ms, ...a);
+    });
+    const v1 = async (reset = true) => mock("/__mock/v1-log" + (reset ? "?reset=1" : ""));
+    const freeBanner = async () => fp.evaluate(() => { const b = document.querySelector("#banner"); return b.style.display === "none" ? "" : b.textContent; });
+
+    // boot asks for each list once (it used to ask twice in a row, which the
+    // free tier answers with 429s)
+    await v1();
+    await fp.goto(`${BASE}/index.html?api=${BASE}/v1`);
+    await fp.waitForTimeout(2000);
+    let log = await v1();
+    const meetingCalls = log.filter(x => x.startsWith("meetings?")).length;
+    const listCalls = log.filter(x => x.startsWith("sessions?meeting_key")).length;
+    check("free tier: boot fetches meetings and the session list once each", meetingCalls === 1 && listCalls === 1, `${meetingCalls} / ${listCalls}`);
+    check("free tier: session pickers filled", (await fp.textContent("#selMeeting")).includes("Mockshire"));
+
+    // a 429 is retried, so a replay still loads under rate limiting
+    await mock("/__mock/throttle?n=3");
+    await fp.goto(`${BASE}/index.html?api=${BASE}/v1&session=77003`);
+    const replayed = await fp.waitForSelector("#replaybar", { state: "visible", timeout: 12000 }).then(() => true, () => false);
+    const left = (await mock("/__mock/state")).throttle;
+    check("free tier: replay loads through 429s", replayed && left === 0 && (await fp.locator("#board tbody tr").count()) > 0, `${3 - left} × 429 served`);
+    check("free tier: no rate-limit banner after retrying", !/rate limit/i.test(await freeBanner()), await freeBanner());
+
+    // live session, OpenF1 closed to free users: one cheap probe a minute, no polling
+    await mock("/__mock/lock?on=0");
+    await fp.goto(`${BASE}/index.html?api=${BASE}/v1&session=77004`);
+    await fp.waitForTimeout(800);
+    await mock("/__mock/lock?on=1");
+    await fp.waitForTimeout(1000);       // let the round already in flight fail
+    await v1();
+    await fp.waitForTimeout(3000);
+    log = await v1();
+    const banner1 = await freeBanner();
+    check("free tier: live session says free data covers finished sessions", /Free OpenF1 data covers finished sessions/.test(banner1), banner1.slice(0, 80));
+    check("free tier: banner offers the demo", await fp.locator("#banner [data-act=demo]").count() === 1);
+    const heavy = log.filter(x => /^(intervals|position|race_control|pit|stints|weather|team_radio)\?/.test(x)).length;
+    const probes = log.filter(x => x.startsWith("laps?")).length;
+    check("free tier: locked live session isn't hammered", heavy === 0 && probes >= 1 && probes <= 5, `${heavy} heavy, ${probes} probes in 3s (≈ 2.5 probe-minutes)`);
+    await mock("/__mock/lock?on=0");
+    await fp.waitForTimeout(2500);
+    const opened = await fp.locator("#board tbody tr").count();
+    check("free tier: board fills once OpenF1 opens up", opened === 6 && !(await freeBanner()), `${opened} rows, banner "${(await freeBanner()).slice(0, 40)}"`);
+    // a null gap_to_leader (OpenF1 publishes these now and then) is rebuilt from the car ahead
+    const filled = await fp.evaluate(() => {
+      const rows0 = computeRows(), third = rows0[2];
+      S.latestInterval.set(third.n, { ...S.latestInterval.get(third.n), gap_to_leader: null });
+      const rows1 = computeRows();
+      return { want: +(rows1[1].gap + rows1[2].interval).toFixed(3), got: rows1[2].gap };
+    });
+    check("free tier: null gap rebuilt from the car ahead", typeof filled.got === "number" && filled.got === filled.want, JSON.stringify(filled));
+
+    // just after the flag, even the session lookup is refused: wait, retry,
+    // then load the full replay by itself
+    await mock("/__mock/lock?on=1");
+    await fp.goto(`${BASE}/index.html?api=${BASE}/v1&session=77005`);
+    await fp.waitForTimeout(1200);
+    const banner2 = await freeBanner();
+    check("free tier: fully locked API explains the wait", /closed to free users/.test(banner2) && /loads the replay by itself/.test(banner2), banner2.slice(0, 80));
+    await mock("/__mock/lock?on=0");
+    const handoff = await fp.waitForSelector("#replaybar", { state: "visible", timeout: 8000 }).then(() => true, () => false);
+    check("free tier: replay loads by itself once the session's data is free", handoff && (await fp.textContent("#chipMode")).trim() === "REPLAY",
+      (await fp.textContent("#chipMode")).trim());
+    await fp.screenshot({ path: `${SHOT}/free-tier.png` });
+    await mock("/__mock/lock?on=0");
+    await fp.close();
+  }
+
   /* ---- 1d. live via MQTT push: the CORS-proof real-time channel ----
      Point the app at the mock broker with ?mqtt= and a pre-seeded token; the
      board must fill from streamed PUBLISH messages, no REST polling involved. */
