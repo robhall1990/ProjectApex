@@ -41,6 +41,9 @@ const DB = { drivers: [], intervals: [], position: [], laps: [], stints: [], pit
    The driver list is withheld until a few seconds after the session is first
    requested — mirroring how OpenF1 publishes /drivers only once a session goes
    live — so the app's late-driver recovery path gets exercised end-to-end. */
+// a race that finished ten minutes ago (its timing is 77003's): what a free
+// user lands on just after the chequered flag. Kept off the meeting's list.
+SESSIONS.push({ session_key: 77005, session_name: "Race (just finished)", session_type: "Race", meeting_key: 9002, year: 2026, country_name: "Mockland", circuit_short_name: "Mockshire", date_start: new Date(Date.now() - 7800000).toISOString(), date_end: new Date(Date.now() - 600000).toISOString() });
 const LIVE = { key: 77004, t0: Date.now() - 30000, firstTouch: null };
 SESSIONS.push({ session_key: LIVE.key, session_name: "Race (live mock)", session_type: "Race", meeting_key: 9001, year: 2026, country_name: "Mockland", circuit_short_name: "Mockshire", date_start: new Date(LIVE.t0).toISOString(), date_end: new Date(LIVE.t0 + 7200000).toISOString() });
 
@@ -194,13 +197,18 @@ const server = http.createServer((req, res) => {
     const reply = obj => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
     if (url.pathname === "/__mock/state")
       return reply({ connects: BROKER.connects, lastPassword: BROKER.lastPassword, tokenRequests: MOCK.tokenRequests,
-                     subscribers: BROKER.subs.size, framesSplit: BROKER.framesSplit });
+                     subscribers: BROKER.subs.size, framesSplit: BROKER.framesSplit, throttle: MOCK.throttle });
     if (url.pathname === "/__mock/drop-mqtt") {          // network blip / broker restart
       const n = BROKER.sockets.size;
       for (const sock of BROKER.sockets) sock.destroy();
       return reply({ dropped: n });
     }
     if (url.pathname === "/__mock/refuse-next") { BROKER.refuseNext = +(url.searchParams.get("n") || 1); return reply({ ok: true }); }
+    // free-tier behaviour: lockdown = unauthenticated /v1 calls get 401 (as
+    // OpenF1 does while a session is live); throttle = the next n get 429
+    if (url.pathname === "/__mock/lock") { MOCK.locked = url.searchParams.get("on") === "1"; return reply({ ok: true }); }
+    if (url.pathname === "/__mock/throttle") { MOCK.throttle = +(url.searchParams.get("n") || 1); return reply({ ok: true }); }
+    if (url.pathname === "/__mock/v1-log") { const log = MOCK.v1Log; if (url.searchParams.get("reset")) MOCK.v1Log = []; return reply(log); }
     if (url.pathname === "/__mock/token-ttl") { MOCK.tokenTtl = +(url.searchParams.get("s") || 1800); return reply({ ok: true }); }
     res.writeHead(404); return res.end("{}");
   }
@@ -223,6 +231,10 @@ const server = http.createServer((req, res) => {
 
   if (url.pathname.startsWith("/v1/")) {
     const resource = url.pathname.slice(4);
+    MOCK.v1Log.push(resource + url.search);
+    if (MOCK.throttle > 0) { MOCK.throttle--; res.writeHead(429, { "content-type": "application/json" }); return res.end('{"detail":"rate limited"}'); }
+    if (MOCK.locked && !req.headers.authorization) { res.writeHead(401, { "content-type": "application/json" }); return res.end('{"detail":"live session: authentication required"}'); }
+    if (resource !== "sessions" && url.searchParams.get("session_key") === "77005") url.searchParams.set("session_key", "77003");
     let rows;
     if (resource === "meetings") rows = filterRows([MEETING], url.searchParams);
     else if (resource === "sessions") {
@@ -288,7 +300,7 @@ const mqttLenBytes = n => { const o = []; do { let d = n % 128; n = Math.floor(n
    concatenated and cut into 113-byte WebSocket frames, so clients must cope
    with several packets per frame *and* packets split across frames, both of
    which MQTT-over-WebSocket allows. */
-const MOCK = { tokenRequests: 0, tokenTtl: 1800 };
+const MOCK = { tokenRequests: 0, tokenTtl: 1800, locked: false, throttle: 0, v1Log: [] };
 const BROKER = {
   sockets: new Set(), subs: new Set(), timer: null, t: 0, nextId: 1,
   // timestamps run on the simulated race clock (10x real time), as the real
