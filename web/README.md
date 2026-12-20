@@ -33,18 +33,19 @@ fully offline).
 
 ## What you get
 
-The app is five views. On a phone they're a bottom tab bar — **Timing · Track ·
-Strategy · Radio · Claude** — and the session picker hides behind the session name in
-the header. On a wide screen the tabs sit under the header and the Timing view also
-carries the Race panels and team radio beside the tower.
+The app is five views. On a phone they're a bottom tab bar (Timing, Track, Strategy,
+Radio, Race) and the session picker hides behind the session name in the header; each
+view is one column. On a wide screen (1100 px and up) the tabs sit under the header and
+each view lays its panels out side by side. Panels are separated by space and a rule,
+not boxed, and nothing scrolls inside the page.
 
-| View | Panels |
-|---|---|
-| **Timing** | Track position, the story right now, timing tower (+ Race panels and radio on wide screens) |
-| **Track** | Track position, race trace, head to head |
-| **Strategy** | Pit wall, pit windows |
-| **Radio** | Team radio |
-| **Race** | Claude insights (with live signals underneath) and key moments |
+| View | Phone | Wide screen |
+|---|---|---|
+| **Timing** | Track position, the story right now, timing tower | The whole tower down the left (all 22 cars fit a 1440×900 screen); beside it the story, track position, Claude insights, the latest key moments and team radio |
+| **Track** | Track position, race trace, head to head | Track position beside the race trace; head to head underneath |
+| **Strategy** | Pit wall: one car's numbers, gap chart, pit-now rejoin, stints, pit windows | Gap chart, rejoin and pit windows beside every car's stints |
+| **Radio** | Team radio | Team radio |
+| **Race** | Claude insights (with live signals underneath) and key moments | Claude insights beside every key moment |
 
 | Panel | What it shows |
 |---|---|
