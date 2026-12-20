@@ -101,22 +101,46 @@
     margin-left: 8px; padding: 4px 10px; border-radius: 8px; cursor: pointer;
     border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 12px;
   }
-  .grid { display: grid; grid-template-columns: 1fr; gap: 0 14px; align-items: start; }
-  .grid > * { min-width: 0; }
+  /* One flat grid of panels; each view arranges the same panels its own way.
+     Phones (and narrow windows) keep source order: one column. */
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 28px; align-items: start; }
+  .layout > * { min-width: 0; }
   @media (min-width: 1100px) {
-    body[data-tab="timing"] .grid { grid-template-columns: minmax(460px, 600px) 1fr; }
+    /* Timing: the tower is the page; what's happening now sits beside it */
+    body[data-tab="timing"] .layout {
+      grid-template-columns: minmax(480px, 600px) minmax(0, 1fr);
+      grid-template-areas: "board story" "board ribbon" "board ai" "board moments" "board radio" "board .";
+      grid-template-rows: auto auto auto auto auto 1fr;
+    }
+    body[data-tab="timing"] #boardCard { grid-area: board; padding-top: 4px; }
+    /* the tower is self-explanatory and must fit a laptop screen whole: no heading, tighter rows */
+    body[data-tab="timing"] #boardCard h2 { display: none; }
+    body[data-tab="timing"] #board td { height: 34px; }
+    body[data-tab="timing"] #storyCard { grid-area: story; }
+    body[data-tab="timing"] #ribbonCard { grid-area: ribbon; }
+    body[data-tab="timing"] #aiCard { grid-area: ai; }
+    body[data-tab="timing"] #momentsCard { grid-area: moments; }
+    body[data-tab="timing"] #radioCard { grid-area: radio; }
+    /* Track: where everyone is now, beside how they got there */
+    body[data-tab="track"] .layout { grid-template-columns: minmax(360px, 420px) minmax(0, 1fr); grid-template-areas: "ribbon trace" "h2h h2h"; }
+    body[data-tab="track"] #ribbonCard { grid-area: ribbon; }
+    body[data-tab="track"] #traceCard { grid-area: trace; }
+    body[data-tab="track"] #h2hCard { grid-area: h2h; }
+    body[data-tab="track"] #trackEmpty { grid-column: 1 / -1; }
+    /* Race: what Claude makes of it, beside what happened */
+    body[data-tab="race"] .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    body[data-tab="radio"] .layout { max-width: 880px; }
   }
 
-  .card {
-    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
-    padding: 12px 14px; margin-bottom: 14px; overflow: hidden;
-  }
+  /* Panels: no boxes. A rule on top and space between does the separating. */
+  .card { border-top: 1px solid var(--line); padding: 14px 0 18px; margin-bottom: 10px; }
   .card h2 {
-    font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); font-weight: 700;
-    margin-bottom: 10px; display: flex; align-items: center; gap: 8px; min-height: 22px;
+    font-size: 14px; color: var(--ink); font-weight: 600;
+    margin-bottom: 10px; display: flex; align-items: center; gap: 8px; min-height: 28px;
   }
-  .card h2 .right { margin-left: auto; display: flex; gap: 6px; align-items: center; text-transform: none; letter-spacing: 0; font-weight: 500; }
-  .sub { font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); font-weight: 700; margin: 2px 0 6px; display: flex; justify-content: space-between; gap: 8px; }
+  .card h2 .right { margin-left: auto; display: flex; gap: 6px; align-items: center; font-weight: 400; font-size: 12px; color: var(--muted); }
+  .hint { color: var(--muted); font-size: 12px; font-weight: 400; }
+  .sub { font-size: 13px; color: var(--ink2); font-weight: 600; margin: 2px 0 6px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 
   /* segmented toggle (Interval / To leader) */
   .seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--surface2); }
@@ -124,7 +148,7 @@
   .seg button[aria-pressed="true"] { background: var(--raised); color: var(--ink); }
 
   /* ---------- story right now ---------- */
-  .story { display: flex; gap: 12px; align-items: center; padding: 11px 14px; }
+  .story { display: flex; gap: 12px; align-items: center; padding: 14px 0; }
   .story-ico { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: rgba(255,181,71,0.14); color: var(--accent); }
   .story-ico .ico { width: 20px; height: 20px; }
   .story.calm .story-ico { background: rgba(255,255,255,0.06); color: var(--ink2); }
@@ -167,10 +191,10 @@
   .lead { color: var(--muted); }
   .up { color: var(--good); } .down { color: var(--bad); }
 
-  .lap-wrap { display: flex; align-items: center; gap: 24px; }
+  .lap-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; }
   #ribbon { flex: 0 0 auto; width: 340px; height: 340px; display: block; cursor: pointer; }
-  .lap-side { flex: 1; min-width: 0; max-width: 440px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
-  .tn-h { font-size: 11px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; margin-top: 6px; }
+  .lap-side { flex: 1 1 220px; min-width: 0; max-width: 440px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+  .tn-h { font-size: 12px; color: var(--muted); margin-top: 6px; }
   .tn-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
   .tn-pos { font-family: var(--cond); font-weight: 700; font-size: 15px; color: var(--ink2); min-width: 56px; }
   .tn-car { font-family: var(--cond); font-weight: 700; font-size: 15px; border-left: 3px solid var(--c); padding-left: 4px; }
@@ -182,14 +206,14 @@
   }
 
   /* ---------- Claude + insights ---------- */
-  .feed { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow-y: auto; }
-  .insight { display: flex; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface2); }
+  .feed { display: flex; flex-direction: column; }
+  .insight { display: flex; gap: 10px; padding: 9px 0 9px 10px; border-bottom: 1px solid rgba(255,255,255,0.05); border-left: 2px solid transparent; }
   .insight .ico { font-size: 18px; line-height: 1.2; width: auto; height: auto; }
   .insight .t { font-weight: 700; font-size: 13px; }
   .insight .d { color: var(--ink2); font-size: 12.5px; }
   .insight .when { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; font-family: var(--mono); }
-  .insight.prio-3 { border-color: rgba(255,122,122,0.55); }
-  .insight.prio-2 { border-color: rgba(255,181,71,0.45); }
+  .insight.prio-3 { border-left-color: var(--bad); }
+  .insight.prio-2 { border-left-color: var(--accent); }
 
   .ai-meta { font-size: 11px; color: var(--muted); font-family: var(--mono); margin-right: 8px; text-transform: none; letter-spacing: 0; font-weight: 400; }
   .ci-list { display: flex; flex-direction: column; gap: 8px; }
@@ -201,17 +225,17 @@
   .ci-so { font-size: 13px; margin-top: 4px; }
   .ci-so::before { content: "→ "; color: var(--purple); }
   .ci-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 6px; font-size: 11px; color: var(--muted); font-family: var(--mono); }
-  .ci-conf { text-transform: uppercase; letter-spacing: 0.06em; }
+  .ci-conf { }
   .ci-pred { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; color: var(--ink2); }
   .ci-pred.right { border-color: rgba(52,199,89,0.6); color: #5fd38a; }
   .ci-pred.wrong { border-color: rgba(255,122,122,0.6); color: #ff8a8a; }
   .signals { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
-  .signals summary { cursor: pointer; font-size: 12px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+  .signals summary { cursor: pointer; font-size: 13px; color: var(--ink2); font-weight: 600; }
   .signals[open] summary { margin-bottom: 8px; }
   #aiEmpty { padding: 14px 4px; }
   .ai-card { border: 1px solid rgba(201,162,255,0.4); background: rgba(201,162,255,0.06); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
   .ai-card .hdr { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; }
-  .ai-card .hdr b { color: var(--purple); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+  .ai-card .hdr b { color: var(--purple); font-size: 13px; }
   .ai-card .hdr span { color: var(--muted); font-size: 11px; margin-left: auto; font-family: var(--mono); }
   .ai-card .body { font-size: 13px; }
   .ai-card .body ul { margin: 4px 0 4px 18px; }
@@ -225,7 +249,9 @@
   .insight .explain:hover { opacity: 1; }
 
   /* Key moments */
-  .moments { list-style: none; display: flex; flex-direction: column; max-height: 520px; overflow-y: auto; }
+  .moments { list-style: none; display: flex; flex-direction: column; }
+  .more-btn { margin-top: 8px; padding: 6px 0; border: 0; background: none; color: var(--accent); font-weight: 600; font-size: 13px; cursor: pointer; }
+  .more-btn:hover { text-decoration: underline; }
   .moment {
     display: grid; grid-template-columns: 38px 26px 1fr; align-items: start; gap: 8px; width: 100%; text-align: left;
     padding: 8px 6px; border: 0; border-bottom: 1px solid rgba(255,255,255,0.05); background: none; cursor: pointer; border-radius: 6px;
@@ -247,15 +273,15 @@
   .k-fastest .m-ico { background: rgba(201,162,255,0.16); color: var(--purple); }
 
   /* Team radio */
-  #radioList { display: flex; flex-direction: column; gap: 6px; }
-  .radio-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface2); font-size: 12.5px; }
+  #radioList { display: flex; flex-direction: column; }
+  .radio-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 13px; }
   .radio-row.dim { opacity: 0.35; }
-  .radio-row.playing { border-color: rgba(255,181,71,0.6); }
+  .radio-row.playing .radio-play { border-color: var(--accent); color: var(--accent); }
   .radio-row .when { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; font-family: var(--mono); }
   .radio-row .radio-text { color: var(--ink2); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .radio-play { width: 30px; height: 30px; flex: none; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; font-size: 11px; line-height: 1; }
   .radio-play:hover { border-color: var(--accent); }
-  .radio-more { color: var(--muted); font-size: 11px; text-align: center; padding-top: 2px; }
+  .radio-more { color: var(--muted); font-size: 12px; padding-top: 8px; }
 
   /* Qualifying */
   tr.drop { background: rgba(255,122,122,0.08); }
@@ -269,11 +295,16 @@
   .und-near { color: var(--accent); }
   .win-now { color: var(--good); font-weight: 700; }
   .win-over { color: var(--bad); font-weight: 700; }
-  .pw-cols { display: grid; grid-template-columns: 1fr; gap: 14px; }
-  @media (min-width: 1000px) { .pw-cols { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 22px; } }
-  .pw-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
-  .kpi { padding: 10px; border-radius: 8px; background: var(--surface2); border: 1px solid var(--line); min-width: 0; }
-  .kpi .k { font-size: 10px; font-weight: 700; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; }
+  .pw-cols { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "chart" "stints" "windows"; gap: 18px; }
+  .pw-chart { grid-area: chart; } .pw-stints { grid-area: stints; } .pw-windows { grid-area: windows; }
+  @media (min-width: 1000px) {
+    .pw-cols { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); grid-template-areas: "chart stints" "windows stints"; grid-template-rows: auto 1fr; column-gap: 28px; }
+  }
+  .pw-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 18px; }
+  .kpi { padding: 2px 14px; border-left: 1px solid var(--line); min-width: 0; }
+  .kpi:first-child { padding-left: 0; border-left: 0; }
+  .kpi .v.word { font-size: 20px; line-height: 1.5; }
+  .kpi .k { font-size: 12px; color: var(--muted); }
   .kpi .v { font-family: var(--cond); font-weight: 700; font-size: 26px; line-height: 1.15; margin-top: 2px; }
   .kpi .s { font-size: 12px; color: var(--ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #pwChart { width: 100%; height: 112px; display: block; }
@@ -347,7 +378,7 @@
   .of1-status.err { display: block; color: var(--bad); }
   .row { display: flex; gap: 8px; align-items: center; }
 
-  .empty { color: var(--muted); padding: 18px 4px; text-align: center; font-size: 13px; }
+  .empty { color: var(--muted); padding: 10px 0; font-size: 13px; }
   footer { text-align: center; color: var(--muted); font-size: 12px; padding: 18px; }
   .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--surface2);
     border: 1px solid var(--line); padding: 8px 14px; border-radius: 10px; display: none; z-index: 50; font-size: 13px; }
@@ -454,8 +485,9 @@
     <span class="time" id="replayTime"></span>
   </div>
 
+  <div class="layout">
   <div class="card" id="ribbonCard" data-tabs="timing track" style="display:none">
-    <h2>Track position <span class="right" style="color:var(--muted)">clockwise from S/F · tap a car</span></h2>
+    <h2>Track position <span class="right hint">Tap a car to follow it</span></h2>
     <div class="lap-wrap">
       <canvas id="ribbon" aria-label="Every car's position around the lap, start/finish at the top, running clockwise"></canvas>
       <div class="lap-side" id="lapSide"></div>
@@ -467,10 +499,8 @@
     <div><div class="story-t" id="storyTitle"></div><div class="story-d" id="storyDesc"></div></div>
   </div>
 
-  <div class="grid">
-    <div>
       <div class="card" id="boardCard" data-tabs="timing">
-        <h2>Timing
+        <h2>
           <span class="right">
             <span class="seg" id="gapMode" role="group" aria-label="Gap shown">
               <button type="button" data-v="int" aria-pressed="true">Interval</button>
@@ -492,12 +522,18 @@
         <div id="pwBody" style="display:none">
           <div class="pw-kpis" id="pwKpis"></div>
           <div class="pw-cols">
-            <div>
-              <div class="sub"><span id="pwChartTitle">Gap to car ahead · last 10 laps</span><span id="pwChartDelta"></span></div>
+            <div class="pw-chart">
+              <div class="sub"><span id="pwChartTitle">Gap to the car ahead, last 10 laps</span><span id="pwChartDelta"></span></div>
               <svg id="pwChart" viewBox="0 0 400 112" preserveAspectRatio="none" role="img" aria-label="Gap to the car ahead over the last ten laps"></svg>
               <div class="pw-pit" id="pwPit"></div>
             </div>
-            <div>
+            <div class="pw-windows" id="stratCard" style="display:none">
+              <div class="sub"><span>Pit windows</span><span class="hint">Estimates assume a 22 s stop</span></div>
+              <div class="tbl-wrap">
+                <table class="board" id="strat"><thead></thead><tbody></tbody></table>
+              </div>
+            </div>
+            <div class="pw-stints">
               <div class="sub"><span>Stints</span><span id="pwStintLaps"></span></div>
               <div id="pwStints"></div>
               <div class="legend">
@@ -510,15 +546,6 @@
         <div class="empty" id="pwEmpty">The pit wall opens once a race is under way.</div>
       </div>
 
-      <div class="card" id="stratCard" data-tabs="strategy" style="display:none">
-        <h2>Pit windows <span class="right" style="color:var(--muted)">model est. · pit loss ~22s</span></h2>
-        <div class="tbl-wrap">
-          <table class="board" id="strat"><thead></thead><tbody></tbody></table>
-        </div>
-      </div>
-    </div>
-
-    <div>
       <div class="card" id="aiCard" data-tabs="race wide">
         <h2>Claude insights
           <span class="right">
@@ -532,6 +559,7 @@
         <details class="signals" id="signals">
           <summary>Live signals <span id="signalsCount"></span></summary>
           <div class="feed" id="feed"></div>
+          <div id="feedMore"></div>
           <div class="empty" id="feedEmpty">Battles, closing gaps and undercut windows appear here as the race runs.</div>
         </details>
       </div>
@@ -546,6 +574,7 @@
           </span>
         </h2>
         <ol class="moments" id="momentsList"></ol>
+        <div id="momentsMore"></div>
         <div class="empty" id="momentsEmpty">Nothing yet — the start, passes, stops and flags will appear here.</div>
       </div>
       <div class="card" id="radioCard" data-tabs="radio wide" style="display:none">
@@ -554,11 +583,9 @@
         <div class="radio-more" id="radioMore"></div>
       </div>
       <div class="card empty" id="radioEmpty" data-tabs="radio">No team radio yet this session.</div>
-    </div>
-  </div>
 
   <div class="card" id="traceCard" data-tabs="track" style="display:none">
-    <h2>Race trace <span class="right" style="color:var(--muted)">gap to leader’s average pace — up is ahead</span></h2>
+    <h2>Race trace <span class="right hint">Measured against the leader’s average lap; up is ahead</span></h2>
     <div class="trace-wrap">
       <canvas id="trace"></canvas>
       <div class="tooltip" id="traceTip"></div>
@@ -583,10 +610,11 @@
   </div>
 
   <div class="card empty" id="trackEmpty" data-tabs="track" style="display:none">Track views appear once a race is running.</div>
+  </div>
 </main>
 
 <footer>
-  Unofficial hobby project · timing data via <a href="https://openf1.org" target="_blank" rel="noreferrer">OpenF1</a> · not affiliated with Formula 1
+  An unofficial hobby project, not affiliated with Formula 1. Timing data from <a href="https://openf1.org" target="_blank" rel="noreferrer">OpenF1</a>.
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -1360,6 +1388,7 @@ function syncRows(tbody, items) {
 }
 
 function render() {
+  $("#btnLatest").classList.toggle("primary", S.mode === "idle");   // the call to action only until something's on
   renderHeader();
   const rows = computeRows();
   renderBoard(rows);
@@ -1405,10 +1434,10 @@ function renderHeader() {
   const qi = qualiInfo();
   if (S.isRace && S.maxLap > 0) {
     lapChip.style.display = "";
-    setHTML(lapChip, `<span class="full">Lap </span><span class="short">L</span>${S.maxLap}${S.totalLaps ? `<span class="tot"> / ${S.totalLaps}</span>` : ""}${S.chequered ? '<span class="full"> · finished</span>' : ""}`);
+    setHTML(lapChip, `<span class="full">Lap </span><span class="short">L</span>${S.maxLap}${S.totalLaps ? `<span class="tot"> / ${S.totalLaps}</span>` : ""}${S.chequered ? '<span class="full">, finished</span>' : ""}`);
   } else if (qi) {
     lapChip.style.display = "";
-    setHTML(lapChip, `Q${qi.active + 1}` + (qi.cutN != null ? `<span class="full"> · cut P${qi.cutN}</span>` : ""));
+    setHTML(lapChip, `Q${qi.active + 1}` + (qi.cutN != null ? `<span class="full">, cut P${qi.cutN}</span>` : ""));
   } else { lapChip.style.display = "none"; setHTML(lapChip, ""); }
 
   const flagChip = $("#chipFlag");
@@ -1426,14 +1455,15 @@ function renderHeader() {
   if (S.weather && (S.weather.track_temperature != null || S.weather.air_temperature != null)) {
     wx.style.display = "";
     const bits = [];
-    if (S.weather.track_temperature != null) bits.push(`trk ${Math.round(S.weather.track_temperature)}°`);
+    if (S.weather.track_temperature != null) bits.push(`Track ${Math.round(S.weather.track_temperature)}°`);
     if (S.weather.air_temperature != null) bits.push(`air ${Math.round(S.weather.air_temperature)}°`);
-    wx.textContent = bits.join(" · ") + (S.weather.rainfall > 0 ? " · rain" : "");
+    if (S.weather.rainfall > 0) bits.push("raining");
+    wx.textContent = bits.join(", ");
   } else wx.style.display = "none";
 
   const t = $("#boardTitle");
   const title = S.session
-    ? [S.session.circuit_short_name || S.session.country_name, S.session.session_name || "Session"].filter(Boolean).join(" · ")
+    ? [S.session.circuit_short_name || S.session.country_name, S.session.session_name || "Session"].filter(Boolean).join(", ")
     : "Choose a session";
   if (t.textContent !== title) t.textContent = title;
   if (S.isRace) document.body.dataset.race = ""; else delete document.body.dataset.race;
@@ -2010,7 +2040,8 @@ function drawH2HChart(cv, a, b, dpr, w, h, colA, colB) {
   const ctx = cv.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  const pts = h2hSeries(a, b);
+  // up = b ahead of a, the same way round as the race trace
+  const pts = h2hSeries(a, b)?.map(p => ({ t: p.t, v: -p.v }));
   if (pts) {
     const padL = 46, padR = 12, padT = 16, padB = 22;
     let vmin = Math.min(0, ...pts.map(p => p.v)), vmax = Math.max(0, ...pts.map(p => p.v));
@@ -2024,7 +2055,7 @@ function drawH2HChart(cv, a, b, dpr, w, h, colA, colB) {
     for (let v = Math.ceil(vmin / step) * step; v <= vmax; v += step) {
       ctx.strokeStyle = v === 0 ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.06)";
       ctx.beginPath(); ctx.moveTo(padL, yOf(v)); ctx.lineTo(w - padR, yOf(v)); ctx.stroke();
-      ctx.fillStyle = "#8a93a3"; ctx.fillText((v > 0 ? "+" : "") + v + "s", padL - 6, yOf(v));
+      ctx.fillStyle = "#8a93a3"; ctx.fillText(Math.abs(v) + "s", padL - 6, yOf(v));
     }
     // time axis: minutes before "now"
     ctx.textAlign = "center"; ctx.textBaseline = "top";
@@ -2038,9 +2069,10 @@ function drawH2HChart(cv, a, b, dpr, w, h, colA, colB) {
     ctx.strokeStyle = colB; ctx.lineWidth = 2.2; ctx.beginPath();
     pts.forEach((p, i) => { const x = xOf(p.t), y = yOf(Math.max(vmin, Math.min(vmax, p.v))); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
     ctx.stroke();
-    ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.font = '700 13px "Barlow Condensed", system-ui, sans-serif';
+    ctx.textAlign = "left"; ctx.font = '600 13px "Barlow Condensed", system-ui, sans-serif';
     ctx.fillStyle = colB;
-    ctx.fillText(`${tla(b)} vs ${tla(a)} — above 0: ${tla(b)} behind, below 0: ${tla(b)} ahead`, padL + 4, padT - 7);
+    ctx.textBaseline = "top"; ctx.fillText(`${tla(b)} ahead of ${tla(a)}`, padL + 6, 2);
+    ctx.textBaseline = "bottom"; ctx.fillText(`${tla(b)} behind`, padL + 6, h - padB - 2);
   } else {
     ctx.fillStyle = "#8a93a3"; ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "center";
     ctx.fillText("Not enough shared interval history yet", w / 2, h / 2);
@@ -2089,11 +2121,15 @@ function sessionClockLabel() {
   return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+let feedOpen = false;
 function renderFeed() {
   const feed = $("#feed");
   $("#feedEmpty").style.display = S.insights.length ? "none" : "block";
   setHTML($("#signalsCount"), S.insights.length ? `(${Math.min(18, S.insights.length)})` : "");
-  setHTML(feed, S.insights.slice(0, 18).map((i, idx) => `
+  const FEED_SHORT = 6, n = Math.min(18, S.insights.length);
+  const open = feedOpen && n > FEED_SHORT;
+  setHTML($("#feedMore"), n > FEED_SHORT ? `<button type="button" class="more-btn">${open ? "Show fewer" : `Show all ${n}`}</button>` : "");
+  setHTML(feed, S.insights.slice(0, open ? n : FEED_SHORT).map((i, idx) => `
     <div class="insight prio-${i.prio}">
       <div class="ico">${i.icon}</div>
       <div><div class="t">${esc(i.title)}</div><div class="d">${esc(i.desc)}</div></div>
@@ -2102,6 +2138,7 @@ function renderFeed() {
 }
 
 $("#signals").querySelector("summary").addEventListener("click", () => { $("#signals").dataset.touched = "1"; });
+$("#feedMore").addEventListener("click", e => { if (e.target.closest(".more-btn")) { feedOpen = !feedOpen; renderFeed(); } });
 $("#feed").addEventListener("click", e => {
   const btn = e.target.closest(".explain");
   if (btn) explainInsight(parseInt(btn.dataset.i, 10));
@@ -2139,7 +2176,7 @@ function renderRadio() {
   const sorted = [...S.radio].sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
   const rows = sorted.slice(0, RADIO_SHOWN);
   $("#radioCount").textContent = S.radio.length + " message" + (S.radio.length === 1 ? "" : "s");
-  $("#radioMore").textContent = S.radio.length > RADIO_SHOWN ? `showing latest ${RADIO_SHOWN} of ${S.radio.length}` : "";
+  $("#radioMore").textContent = S.radio.length > RADIO_SHOWN ? `The latest ${RADIO_SHOWN} of ${S.radio.length}` : "";
   setHTML($("#radioList"), rows.map(r => {
     const n = r.driver_number, d = S.drivers.get(n) || {};
     const t = Date.parse(r.date);
@@ -2243,7 +2280,7 @@ function renderStrategy(rows) {
   card.style.display = show ? "block" : "none";
   if (!show) return;
   const top = rows.filter(r => r.pos < 99).slice(0, 10);
-  setHTML($("#strat thead"), "<tr><th>Driver</th><th class=\"l\">Tyre</th><th>Deg/lap</th><th>Pit window</th><th>Undercut ahead</th></tr>");
+  setHTML($("#strat thead"), "<tr><th>Driver</th><th class=\"l\">Tyre</th><th>Deg/lap</th><th>Pit window</th><th>Undercut</th></tr>");
   syncRows($("#strat tbody"), top.map((r, i) => {
     const d = S.drivers.get(r.n) || {};
     const w = pitWindow(r.n);
@@ -2254,9 +2291,9 @@ function renderStrategy(rows) {
       : `L${w.open}–L${w.close}`;
     const u = i > 0 ? undercutRead(top[i - 1].n, r.interval) : null;
     const undTxt = !u ? "—"
-      : u.laps <= 2 ? `<span class="und-on">ON — jumps ${tla(top[i - 1].n)} in ~${u.laps} lap${u.laps > 1 ? "s" : ""}</span>`
-      : u.laps <= 4 ? `<span class="und-near">~${u.laps} laps on ${tla(top[i - 1].n)}</span>`
-      : `<span style="color:var(--muted)">weak (~${u.laps} laps)</span>`;
+      : u.laps <= 2 ? `<span class="und-on">Jumps ${tla(top[i - 1].n)} in ${u.laps} lap${u.laps > 1 ? "s" : ""}</span>`
+      : u.laps <= 4 ? `<span class="und-near">${u.laps} laps to jump ${tla(top[i - 1].n)}</span>`
+      : `<span style="color:var(--muted)">Weak, ${u.laps} laps</span>`;
     return { key: String(r.n), n: r.n, cls: S.focus === r.n ? "sel" : "", html: `
       <td class="drv"><span class="tla"><span class="teambar" style="background:${driverColour(d)}"></span>${esc(tla(r.n))}</span></td>
       <td class="l">${tyreHTML(r.tyre)}</td>
@@ -2298,7 +2335,7 @@ function intervalTrend(n, laps = 5) {
   return { change: last.interval - past.interval, laps: Math.max(1, Math.round((last.t - past.t) / lapMs)) };
 }
 const trendTxt = tr => (tr && Math.abs(tr.change) >= 0.3)
-  ? ` · gap ${tr.change < 0 ? "down" : "up"} ${Math.abs(tr.change).toFixed(1)}s in ${tr.laps} lap${tr.laps > 1 ? "s" : ""}` : "";
+  ? `, gap ${tr.change < 0 ? "down" : "up"} ${Math.abs(tr.change).toFixed(1)}s in ${tr.laps} lap${tr.laps > 1 ? "s" : ""}` : "";
 
 function storyNow(rows) {
   if (!S.session || !rows.length) return null;
@@ -2349,7 +2386,7 @@ function storyNow(rows) {
       desc: `${tla(safe.n)} holds the last safe place` + (d != null ? `; ${tla(out.n)} is ${d.toFixed(3)}s short` : "") };
   }
   if (timed.length >= 2) return { icon: "clock", kind: "calm", title: `${tla(timed[0].n)} fastest`,
-    desc: `${fmtLap(timed[0].best)} · ${tla(timed[1].n)} +${(timed[1].best - timed[0].best).toFixed(3)}s` };
+    desc: `${fmtLap(timed[0].best)}, ${tla(timed[1].n)} +${(timed[1].best - timed[0].best).toFixed(3)}s` };
   return null;
 }
 
@@ -2485,14 +2522,16 @@ function renderPitWall(rows) {
       else catchS = "lead safe to the flag";
     } else catchS = dPace == null ? "too early to tell" : "lead holding";
   }
-  kpis.push({ k: catchK, v: catchV, s: catchS, col: catchV !== "—" ? "var(--accent)" : "" });
+  if (catchV === "—") { catchV = catchS.charAt(0).toUpperCase() + catchS.slice(1); catchS = ""; }
+  kpis.push({ k: catchK, v: catchV, s: catchS, col: /^(Now|L\d)/.test(catchV) ? "var(--accent)" : "", word: !/^(Now|L\d)/.test(catchV) });
+  if (kpis[1].v === "—") { kpis[1].v = "Too early"; kpis[1].word = true; }
   setHTML($("#pwKpis"), kpis.map(x => `<div class="kpi"${x.k === "Pace Δ" ? ' title="Average of the last three timed laps"' : ""}><div class="k">${x.k}</div>
-    <div class="v"${x.col ? ` style="color:${x.col}"` : ""}>${esc(x.v)}</div><div class="s">${esc(x.s)}</div></div>`).join(""));
+    <div class="v${x.word ? " word" : ""}"${x.col ? ` style="color:${x.col}"` : ""}>${esc(x.v)}</div><div class="s">${esc(x.s)}</div></div>`).join(""));
 
   // gap to the car ahead (the leader watches the car behind instead)
   const subject = ahead ? me.n : behind?.n;
   const subjCol = driverColour(S.drivers.get(ahead ? me.n : behind.n) || {});
-  const title = ahead ? `${tla(me.n)} to ${tla(ahead.n)} · last 10 laps` : `${tla(behind.n)} to ${tla(me.n)} · last 10 laps`;
+  const title = ahead ? `${tla(me.n)} to ${tla(ahead.n)}, last 10 laps` : `${tla(behind.n)} to ${tla(me.n)}, last 10 laps`;
   if ($("#pwChartTitle").textContent !== title) $("#pwChartTitle").textContent = title;
   const moved = subject != null ? pitWallChart(subject, subjCol) : null;
   const mv = moved == null || Math.abs(moved) < 0.05 ? "" : `${moved < 0 ? "−" : "+"}${Math.abs(moved).toFixed(1)}s`;
@@ -2501,17 +2540,18 @@ function renderPitWall(rows) {
   // pit now?
   const rj = pitRejoin(me, classified);
   const w = pitWindow(me.n), deg = degradation(me.n), t = tyreInfo(me.n);
-  const notes = [`pit loss ~${PIT_LOSS}s (model)`];
-  if (t.age != null) notes.push(`${t.compound ? t.compound.toLowerCase() : "tyres"} ${t.age} laps old`);
-  if (deg != null) notes.push(`deg ${deg >= 0 ? "+" : ""}${deg.toFixed(2)}s/lap`);
-  if (w) notes.push(w.overdue ? "past its pit window" : w.inWindow ? "pit window open" : `window L${w.open}–L${w.close}`);
+  const notes = [];
+  if (t.age != null) notes.push(`${t.compound ? t.compound.charAt(0) + t.compound.slice(1).toLowerCase() + "s" : "Tyres"} ${t.age} laps old`);
+  if (deg != null) notes.push(`${deg >= 0 ? "losing" : "gaining"} ${Math.abs(deg).toFixed(2)} s a lap`);
+  if (w) notes.push(w.overdue ? "past the pit window" : w.inWindow ? "pit window open" : `window L${w.open}–L${w.close}`);
+  notes.push(`assumes a ${PIT_LOSS} s stop`);
   const move = !rj ? `<span>No reliable gap to place ${esc(tla(me.n))} after a stop.</span>`
     : `<span class="pw-pos">P${me.pos}</span>
        <svg class="ico" style="width:16px;height:16px;color:var(--muted)" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M14 7l5 5-5 5"/></svg>
        <span class="pw-pos to">P${rj.pos}</span>
        <span>${rj.ahead ? `${(rj.at - rj.ahead.g).toFixed(1)}s behind ${esc(tla(rj.ahead.r.n))}` : "still leading"}${rj.behind ? `, ${(rj.behind.g - rj.at).toFixed(1)}s ahead of ${esc(tla(rj.behind.r.n))}` : ""}</span>`;
   setHTML($("#pwPit"), `<div class="sub">${svgIcon("clock")}<span>If ${esc(tla(me.n))} pits this lap</span></div>
-    <div class="pw-move">${move}</div><div class="pw-note">${esc(notes.join(" · "))}</div>`);
+    <div class="pw-move">${move}</div><div class="pw-note">${esc(notes.join(", ").replace(/^./, c => c.toUpperCase()))}.</div>`);
 
   // every car's stints across the race distance
   const total = Math.max(S.totalLaps || 0, S.maxLap + 1);
@@ -2627,7 +2667,7 @@ function computeMoments() {
       if (down.grid - down.after < 0) bits.push(`${tla(down.n)} loses ${down.after - down.grid} (P${down.grid} → P${down.after})`);
       add({ t: lap2, lap: 1, kind: "start", major: true, n: lead?.n ?? null,
         title: lead ? `${tla(lead.n)} leads after lap 1` + (lead.grid !== 1 ? ` from P${lead.grid}` : "") : "Lap 1 complete",
-        desc: bits.join(" · ") || "No changes from the grid." });
+        desc: bits.join(", ") || "No changes from the grid." });
     }
   }
 
@@ -2671,7 +2711,7 @@ function computeMoments() {
     const dur = num(p.pit_duration);
     add({ t: p.t, lap: p.lap_number ?? lapOf(p.t), kind: "pit", major: before === 1, n: p.n,
       title: `${tla(p.n)} pits` + (before ? ` from P${before}` : ""),
-      desc: [tyres, dur ? `${dur.toFixed(1)}s in the lane` : "", settled ? `rejoins P${settled}` : ""].filter(Boolean).join(" · ") || "Pit stop." });
+      desc: [tyres, dur ? `${dur.toFixed(1)}s in the lane` : "", settled ? `rejoins P${settled}` : ""].filter(Boolean).join(", ") || "Pit stop." });
 
     // the car directly ahead or behind, if it pitted within six laps after
     if (before == null) continue;
@@ -2778,7 +2818,11 @@ function renderMoments() {
   if ($("#momentsCount").textContent !== cnt) $("#momentsCount").textContent = cnt;
   $("#momentsEmpty").style.display = list.length ? "none" : "";
   const canSeek = S.mode === "replay" && !!S.replay;
-  setHTML($("#momentsList"), list.map(m => {
+  // beside the tower there's room for the latest few; the Race tab has them all
+  const side = document.body.dataset.tab === "timing", MOMENTS_SIDE = 8;
+  const shown = side ? list.slice(0, MOMENTS_SIDE) : list;
+  setHTML($("#momentsMore"), side && list.length > MOMENTS_SIDE ? `<button type="button" class="more-btn" data-go="race">All ${list.length} on the Race tab</button>` : "");
+  setHTML($("#momentsList"), shown.map(m => {
     const dim = S.focus != null && m.n != null && m.n !== S.focus;
     return `<li><button type="button" class="moment k-${m.kind}${m.major ? "" : " minor"}${dim ? " dim" : ""}" data-t="${m.t}"${m.n != null ? ` data-n="${m.n}"` : ""}
         title="${canSeek ? "Replay from here" : m.n != null ? "Follow this driver" : ""}">
@@ -2788,6 +2832,7 @@ function renderMoments() {
   }).join(""));
 }
 
+$("#momentsMore").addEventListener("click", e => { if (e.target.closest("[data-go]")) setTab("race"); });
 $("#momentsList").addEventListener("click", e => {
   const b = e.target.closest(".moment");
   if (!b) return;
@@ -3050,7 +3095,7 @@ Output plain markdown bullets only, no preamble.`;
 function makeAICard(label, model) {
   const el = document.createElement("div");
   el.className = "ai-card";
-  el.innerHTML = `<div class="hdr"><b>✦ ${esc(label)}</b><span>${esc(model)} · ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span></div><div class="body"><span class="thinking">…</span></div>`;
+  el.innerHTML = `<div class="hdr"><b>✦ ${esc(label)}</b><span>${esc(model)}, ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span></div><div class="body"><span class="thinking">…</span></div>`;
   const feed = $("#aiFeed");
   feed.prepend(el);
   while (feed.children.length > 3) feed.lastChild.remove();
@@ -3320,7 +3365,7 @@ function renderAI() {
   const rec = trackRecord();
   const recTxt = rec.right + rec.wrong ? `Predictions ${rec.right}/${rec.right + rec.wrong}` : "";
   const lastCheck = AI.checks[0];
-  setHTML($("#aiMeta"), [recTxt, lastCheck && lastCheck.empty ? `checked L${lastCheck.lap} · nothing new` : ""].filter(Boolean).map(esc).join(" · "));
+  setHTML($("#aiMeta"), [recTxt, lastCheck && lastCheck.empty ? `checked L${lastCheck.lap}, nothing new` : ""].filter(Boolean).map(esc).join("; "));
   setHTML(box, AI.items.slice(0, 8).map(it => {
     const st = predictionStatus(it);
     const pred = it.prediction && it.prediction.kind !== "none"
@@ -3414,7 +3459,7 @@ async function loadMeetings(year) {
     for (const m of meetings) sel.add(new Option(m.meeting_name + " — " + m.country_name, m.meeting_key));
     if (meetings.length) { sel.value = meetings[meetings.length - 1].meeting_key; await loadSessionList(sel.value); }
     else { sel.innerHTML = "<option>No meetings</option>"; $("#selSession").innerHTML = ""; }
-  } catch (e) { sel.innerHTML = "<option>OpenF1 unreachable</option>"; apiTrouble(e); }
+  } catch (e) { sel.innerHTML = "<option>Sessions unavailable</option>"; apiTrouble(e); }
 }
 
 async function loadSessionList(meetingKey) {

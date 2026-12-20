@@ -113,7 +113,7 @@ try {
   check("pit wall: closed after the flag", /chequered/.test(await page.textContent("#pwEmpty")) && !(await page.isVisible("#pwBody")));
   await tab("timing");
   const wx = await page.isVisible("#chipWx") ? await page.textContent("#chipWx") : "";
-  check("replay: weather chip populated", /trk/.test(wx), wx.trim());
+  check("replay: weather chip populated", /Track \d+°/.test(wx), wx.trim());
 
   /* team radio: rows render, playback toggles, resets when the clip ends */
   check("radio: card visible", await page.isVisible("#radioCard"));
@@ -237,7 +237,7 @@ try {
   check("pit wall: three numbers", await page.locator("#pwKpis .kpi").count() === 3);
   check("pit wall: watches P2 by default", (await page.locator("#pwCar option:checked").textContent()).startsWith("P2"));
   const rejoin = (await page.textContent("#pwPit")).replace(/\s+/g, " ");
-  check("pit wall: pit-now rejoin projected", /P2 P\d+/.test(rejoin) && /pit loss/.test(rejoin), rejoin.slice(0, 90));
+  check("pit wall: pit-now rejoin projected", /P2 P\d+/.test(rejoin) && /assumes a \d+ s stop/.test(rejoin), rejoin.slice(0, 90));
   check("pit wall: a stint bar row per car", await page.locator("#pwStints .stint-row").count() === 6);
   check("pit wall: stint bars drawn", await page.locator("#pwStints .stint-track i").count() >= 6);
   check("pit wall: gap chart drawn", await page.locator("#pwChart polyline").count() === 1);
@@ -773,6 +773,53 @@ try {
   await tab("strategy");
   await page.screenshot({ path: `${SHOT}/mobile-strategy.png`, fullPage: true });
   await tab("timing");
+
+  /* ---- desktop layout: each view arranges the same panels its own way ---- */
+  {
+    const lp = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    lp.on("pageerror", e => pageErrors.push("pageerror (layout): " + e.message));
+    await lp.addInitScript(() => {
+      const si = window.setInterval;
+      window.setInterval = (f, ms, ...a) => si(f, ms === 1000 ? 20 : ms === 10000 ? 200 : ms, ...a);
+      localStorage.setItem("apex.tab", "timing");
+    });
+    await lp.goto(`${BASE}/index.html?api=${BASE}/v1`);
+    await lp.waitForTimeout(800);
+    await lp.click("#btnDemo");
+    for (let i = 0; i < 150 && (await lp.evaluate(() => S.maxLap)) < 22; i++) await lp.waitForTimeout(100);
+    await lp.waitForTimeout(600);                                     // a few detector rounds for live signals
+    await lp.evaluate(() => { clearInterval(S.demo.timer); render(); });   // freeze mid-race so every view sees the same race
+    const box = async sel => lp.locator(sel).boundingBox();
+    const board = await box("#boardCard"), story = await box("#storyCard"), ring = await box("#ribbonCard");
+    check("layout: tower leads the Timing view, top left", board && board.x < 40 && board.y < 140, JSON.stringify(board && { x: board.x, y: board.y }));
+    check("layout: the story and the ring sit beside the tower", story && ring && story.x > board.x + board.width && ring.x > board.x + board.width && story.y < ring.y);
+    const rowsInView = await lp.$$eval("#board tbody tr", rs => rs.filter(r => r.getBoundingClientRect().bottom <= innerHeight).length);
+    check("layout: the whole 22-car tower is above the fold at 1440×900", rowsInView === 22, `${rowsInView} rows`);
+    const scrollers = await lp.$$eval("main *", els => els.filter(e => { const s = getComputedStyle(e); return /(auto|scroll)/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 2; }).map(e => e.id || e.className));
+    check("layout: no panel scrolls inside the page", scrollers.length === 0, scrollers.join(", "));
+    const sideMoments = await lp.locator("#momentsList .moment").count();
+    const moreBtn = lp.locator("#momentsMore [data-go=race]");
+    check("layout: beside the tower, the latest 8 moments and a way to the rest", sideMoments <= 8 && (await moreBtn.count()) === 1, `${sideMoments} shown`);
+    const feedN = await lp.locator("#feed .insight").count();
+    check("layout: live signals show the latest 6", feedN <= 6 && feedN > 0, `${feedN}`);
+    await moreBtn.click();
+    await lp.waitForTimeout(300);
+    const ai = await box("#aiCard"), mo = await box("#momentsCard");
+    check("layout: the moments link opens the Race tab with every moment",
+      (await lp.getAttribute('#tabs [data-tab="race"]', "aria-selected")) === "true" && (await lp.locator("#momentsList .moment").count()) > sideMoments);
+    check("layout: Race puts insights beside moments", ai && mo && mo.x > ai.x + ai.width - 1 && Math.abs(mo.y - ai.y) < 10);
+    await lp.locator('#tabs [data-tab="track"]').click();
+    await lp.waitForTimeout(300);
+    const r2 = await box("#ribbonCard"), tr = await box("#traceCard");
+    check("layout: Track puts the ring beside the race trace", r2 && tr && tr.x > r2.x + r2.width - 1 && Math.abs(tr.y - r2.y) < 10);
+    await lp.locator('#tabs [data-tab="strategy"]').click();
+    await lp.waitForTimeout(300);
+    const st = await box(".pw-stints"), win = await box("#stratCard");
+    check("layout: pit windows share the pit wall with the stints", st && win && st.x > win.x + win.width - 1);
+    check("layout: Latest isn't the call to action once a race is on", !(await lp.getAttribute("#btnLatest", "class")).includes("primary"));
+    await lp.screenshot({ path: `${SHOT}/desktop-strategy.png` });
+    await lp.close();
+  }
 
   // the wrong-password sign-in test deliberately provokes one 401 — expected, not a bug
   const realErrors = pageErrors.filter(e => !/401 \(Unauthorized\)/.test(e));
