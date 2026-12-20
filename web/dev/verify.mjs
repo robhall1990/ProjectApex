@@ -818,6 +818,33 @@ try {
     check("layout: pit windows share the pit wall with the stints", st && win && st.x > win.x + win.width - 1);
     check("layout: Latest isn't the call to action once a race is on", !(await lp.getAttribute("#btnLatest", "class")).includes("primary"));
     await lp.screenshot({ path: `${SHOT}/desktop-strategy.png` });
+
+    /* visual identity */
+    await lp.locator('#tabs [data-tab="timing"]').click();
+    await lp.waitForTimeout(300);
+    const chain = await lp.evaluate(() => {
+      const rows = computeRows();
+      const want = rows.filter((r, i) => i > 0 && !r.out && !rows[i - 1].out && typeof r.interval === "number" && r.interval < 1).length;
+      return { want, got: document.querySelectorAll("#board tbody tr.bt-p").length };
+    });
+    check("identity: cars within a second are chained in the tower", chain.want > 0 && chain.got === chain.want, JSON.stringify(chain));
+    const slid = await lp.evaluate(() => {
+      const t = document.querySelector("#board tbody"), trs = [...t.children];
+      const items = trs.map(tr => ({ key: tr.dataset.key, html: tr._html, cls: tr.className, n: +tr.dataset.n }));
+      [items[3], items[4]] = [items[4], items[3]];
+      syncRows(t, items, { slide: true });
+      return trs[3].classList.contains("moving") && trs[4].classList.contains("moving");
+    });
+    check("identity: a pass slides the two rows into place", slid);
+    const fonts = await lp.evaluate(() => [...document.querySelectorAll("main *")].filter(e => e.offsetParent && e.childNodes.length && [...e.childNodes].some(c => c.nodeType === 3 && c.textContent.trim()))
+      .map(e => getComputedStyle(e).fontFamily).filter(f => /monospace|Menlo|Consolas/i.test(f)).length);
+    check("identity: no monospace in the interface", fonts === 0, `${fonts} elements`);
+    const tabCol = await lp.$eval('#tabs [aria-selected="true"]', e => getComputedStyle(e).color);
+    check("identity: selection is white, not a hue", tabCol === "rgb(244, 244, 240)", tabCol);
+    const trc = await lp.evaluate(() => { const d = traceSeries(); const last = d.lapMax;
+      const running = d.series.filter(s => s.pts[s.pts.length - 1].lap >= last - 2);
+      return { neutral: [...d.neutral].sort((a, b) => a - b), low: Math.min(...running.flatMap(s => s.pts.filter(p => d.neutral.has(p.lap)).map(p => p.v))) }; });
+    check("identity: race trace treats safety-car laps as neutral", trc.neutral.includes(14) && trc.low > -130, JSON.stringify(trc));
     await lp.close();
   }
 
