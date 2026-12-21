@@ -69,9 +69,9 @@ show the pack closing up rather than a 40-second cliff.
 | **Key moments** | The race so far, newest first: the start, passes and lead changes on track (not places swapped through the stops), pit stops with tyres and where the car rejoined, undercuts and overcuts as they settle, safety cars, red flags, penalties, retirements, fastest lap and the finish. *Key* shows the headlines, *All* the lot. Built from the data, so it's right wherever you scrub; in a replay, click one to jump there. |
 | **Live signals** | Rule-based, under Claude insights: battles, drivers closing in, tyre-offset threats, tyre cliffs, undercut windows. They appear in replays too, as the race reaches them, and stay quiet behind a safety car. Each has a ✦ *explain this* button. |
 | **Team radio** | Every radio clip OpenF1 publishes, playable in place and tagged with driver + lap — hear the calls the broadcast never plays. Click a driver on the timing board to spotlight their messages. |
-| **✦ Claude insights** | Conclusions, not commentary. Claude gets the timing snapshot plus numbers the app works out — clean pace with pit and safety-car laps stripped, closing rates and the lap a car reaches Overtake range, degradation and whether the tyres reach the flag, where each car rejoins if it pits now, who still owes a stop, and the net order once those stops are paid. It returns at most three insights, each a claim with its evidence and why it matters, with a confidence level — or nothing, if nothing clears the bar. When an insight implies something checkable ("NOR ahead of VER at the end of lap 23", "HAM pits by lap 20"), Claude makes a prediction; the app scores it from the timing data and keeps a running record. With auto-ask on, Claude weighs in when something changes the race (a flag, a lead change, a retirement, a stop near the front) and every six laps otherwise. At the flag it writes a race report on *why* it went the way it did. Needs your own Anthropic API key (Settings ⚙︎). |
+| **✦ Claude insights** | Conclusions, not commentary. Claude gets the timing snapshot plus numbers the app works out — clean pace with pit and safety-car laps stripped, closing rates and the lap a car reaches Overtake range, degradation and whether the tyres reach the flag, where each car rejoins if it pits now, who still owes a stop, and the net order once those stops are paid. It returns at most three insights, each a claim with its evidence and why it matters, with a confidence level — or nothing, if nothing clears the bar. When an insight implies something checkable ("NOR ahead of VER at the end of lap 23", "HAM pits by lap 20"), Claude makes a prediction; the app scores it from the timing data and keeps a running record. With auto-ask on, Claude weighs in when something changes the race (a flag, a lead change, a retirement, a stop near the front) and every six laps otherwise, and at the flag it writes a race report on *why* it went the way it did. Needs your own Anthropic API key (Settings ⚙︎). |
 | **Race trace** | Every driver's gap to the leader's average pace, lap by lap — the chart that shows the *whole* race shape. Built from line-crossing times, so it starts from whichever lap you joined on and copes with OpenF1's missing lap-1 times. Hover for per-lap gaps. |
-| **Replay** | Any completed session back to 2023: scrub, play at 1×–120×. Great for testing before a race weekend. |
+| **Replay** | Any completed session back to 2023: scrub, play at 1×–120×. Starts a minute before lights out and ends on the official result, including penalties added after the flag. If part of it fails to load, the app says which part and offers another try. Great for testing before a race weekend. |
 | **Demo** | Fully synthetic 30-lap race through the real pipeline — works offline. Scripted to exercise everything: one- and two-stop strategies, a retirement that brings out a safety car mid pit window (cars due to stop take the cheap one), a VSC, a yellow, a penalty, backmarkers getting lapped, team radio and a cooling track. |
 
 ## Live data: what's free and what isn't
@@ -120,7 +120,7 @@ The connection looks after itself for a whole race:
 ## Claude insights
 
 1. Get an API key at [platform.claude.com](https://platform.claude.com).
-2. Settings ⚙︎ → paste it, pick a model (Opus 5.5 default; Haiku 5.5 is the cheap option).
+2. Settings ⚙︎ → paste it, pick a model (Opus 5.6 default; Haiku 5.5 is the cheap option). Opus 5.6 needs an Anthropic account with standard 30-day data retention; if yours has zero retention, pick Sonnet 5.6.
    A model saved from an older version is moved to its current equivalent automatically.
 3. Hit **✦ Ask Claude** any time, or turn on auto-ask so Claude weighs in when something changes the race.
 
@@ -162,10 +162,10 @@ the app in headless Chromium, asserting the replay, team-radio, demo, settings a
 mobile-layout paths. CI (`.github/workflows/web-tests.yml`) runs it on every PR
 touching `web/`.
 
-`dev/verify-real.mjs` replays recordings of two real 2026 races (Monaco, with a safety car
-and a red flag; Abu Dhabi, with virtual safety cars) and compares what the app shows, lap
-by lap, with the raw data: tyres, retirements, flags, race distance, pit windows, signals
-and key moments. The recordings in `dev/recordings/` are OpenF1 data
+`dev/verify-real.mjs` replays recordings of real 2026 sessions (the Monaco race, with a
+safety car and a red flag; Abu Dhabi, with virtual safety cars; Las Vegas qualifying) and compares what the app shows, lap
+by lap, with the raw data: tyres, retirements, flags, race distance, pit windows, signals,
+key moments, pit stops, qualifying order and the official result. The recordings in `dev/recordings/` are OpenF1 data
 ([CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)), trimmed to the
 columns the app reads; `node web/dev/record.mjs <session_key>` saves another.
 

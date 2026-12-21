@@ -3,7 +3,7 @@
  * starts instantly and still opens with no signal (Demo mode works offline).
  * Timing data (/v1/, api.openf1.org) and Anthropic calls are never cached.
  */
-const CACHE = "apex-v2026-12-21a";
+const CACHE = "apex-v2026-12-21b";
 const SHELL = ["./", "./index.html", "./manifest.json", "./icon.svg",
   "./fonts/barlow-400.woff2", "./fonts/barlow-500.woff2", "./fonts/barlow-600.woff2",
   "./fonts/barlow-condensed-500.woff2", "./fonts/barlow-condensed-600.woff2", "./fonts/barlow-condensed-700.woff2"];
