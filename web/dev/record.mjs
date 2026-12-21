@@ -21,7 +21,7 @@ const KEEP = {
   position: ["driver_number", "position", "date"],
   intervals: ["driver_number", "gap_to_leader", "interval", "date"],
   race_control: ["driver_number", "lap_number", "date", "category", "flag", "scope", "sector", "message"],
-  session_result: ["driver_number", "position", "number_of_laps", "dnf", "dns", "dsq"],
+  session_result: ["driver_number", "position", "gap_to_leader", "number_of_laps", "dnf", "dns", "dsq"],
 };
 const dir = join(dirname(fileURLToPath(import.meta.url)), "recordings");
 mkdirSync(dir, { recursive: true });

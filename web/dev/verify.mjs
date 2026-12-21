@@ -339,8 +339,8 @@ try {
   check("ai: token cap leaves room for thinking", ask.max_tokens >= 8000, String(ask.max_tokens));
   check("ai: no fallbacks for a model without them", !("fallbacks" in ask) && !claudeCalls[0]?.headers["anthropic-beta"]);
 
-  // Opus 5.5 gets server-side refusal fallbacks (beta header + fallbacks: "default")
-  await page.evaluate(() => localStorage.setItem("apex.model", "claude-opus-5-5"));
+  // Opus 5.6 gets server-side refusal fallbacks (beta header + fallbacks: "default")
+  await page.evaluate(() => localStorage.setItem("apex.model", "claude-opus-5-6"));
   await page.evaluate(() => addInsight({ icon: "⚔️", prio: 2, title: "Battle for P1", desc: "Verification battle event." }));
   await page.click("#signals summary");
   check("signals: rule-based feed sits under Live signals", await page.isVisible("#feed .insight"));
@@ -349,8 +349,8 @@ try {
   const explainHdr = await page.locator("#aiFeed .ai-card .hdr b").first().textContent();
   check("ai: explain-this card streams in", explainHdr.includes("Claude explains"), explainHdr);
   const ex = claudeCalls[1] || { headers: {}, body: {} };
-  check("ai: Opus 5.5 requests server-side fallbacks",
-    ex.body.model === "claude-opus-5-5" && ex.body.fallbacks === "default" &&
+  check("ai: Opus 5.6 requests server-side fallbacks",
+    ex.body.model === "claude-opus-5-6" && ex.body.fallbacks === "default" &&
     ex.headers["anthropic-beta"] === "server-side-fallback-2026-07-01", `${ex.body.model} ${ex.body.fallbacks} ${ex.headers["anthropic-beta"]}`);
   check("ai: explain-this not starved of tokens", ex.body.max_tokens >= 8000, String(ex.body.max_tokens));
 
@@ -402,8 +402,8 @@ try {
   await tab("timing");
   await page.goto(`${BASE}/index.html?api=${BASE}/v1&session=77003`);
   await page.waitForTimeout(2500);
-  check("config: saved Opus 4.8 upgraded to Opus 5.5",
-    await page.evaluate(() => localStorage.getItem("apex.model")) === "claude-opus-5-5");
+  check("config: saved Opus 4.8 upgraded to Opus 5.6",
+    await page.evaluate(() => localStorage.getItem("apex.model")) === "claude-opus-5-6");
   check("quali: Q3 chip at end of replay", (await page.textContent("#chipLap")).trim().startsWith("Q3"));
   check("quali: no drop zone in Q3", await page.locator("#board tbody tr.drop").count() === 0);
   await page.locator("#scrub").evaluate(el => { el.value = 550; el.dispatchEvent(new Event("input")); });

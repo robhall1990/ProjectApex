@@ -35,7 +35,7 @@ const GRID = [
   [14, "ALO", "Fernando Alonso", "Aston Martin",    "229971", 92.9],
 ];
 
-const DB = { drivers: [], intervals: [], position: [], laps: [], stints: [], pit: [], race_control: [], weather: [], team_radio: [] };
+const DB = { drivers: [], intervals: [], position: [], laps: [], stints: [], pit: [], race_control: [], weather: [], team_radio: [], session_result: [] };
 
 /* ---------- live session (77004): data streams in against real time ----------
    The driver list is withheld until a few seconds after the session is first
@@ -176,7 +176,7 @@ function filterRows(rows, params) {
       else {
         const a = isNaN(Date.parse(rv)) ? Number(rv) : Date.parse(rv);
         const b = isNaN(Date.parse(val)) ? Number(val) : Date.parse(val);
-        if (op === ">" && !(a > b)) return false;
+        if (op === ">" && !(a >= b)) return false;       // the real API includes the boundary too
         if (op === "<" && !(a < b)) return false;
         if (op === ">=" && !(a >= b)) return false;
         if (op === "<=" && !(a <= b)) return false;

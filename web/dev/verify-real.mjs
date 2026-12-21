@@ -82,6 +82,10 @@ try {
       check("Monte Carlo: flag moments are the real ones", flags.join("|") === "Safety car|Safety car ends|Safety car|Red flag|Race restarts", flags.join("|"));
       const pens = R.race_control.filter(r => /PENALTY FOR CAR/.test(r.message) && !/SERVED/.test(r.message)).length;
       check("Monte Carlo: each penalty listed once", m.all.filter(x => x.k === "penalty").length === pens, `${m.all.filter(x => x.k === "penalty").length} of ${pens}`);
+      const stops = await p.evaluate(() => Object.fromEntries(computeRows().map(r => [tla(r.n), r.pits])));
+      check("Monte Carlo: only real pit stops counted", stops.HAD === 1 && stops.GAS === 1 && stops.BOR === 3 && stops.PER === 2, JSON.stringify(stops));
+      const late = await p.evaluate(() => { const f = Date.parse(S.raceControl.find(r => r.flag === "CHEQUERED").date); return computeMoments().filter(m => ["pass", "lead"].includes(m.kind) && m.t > f).map(m => m.title); });
+      check("Monte Carlo: penalties applied at the finish aren't passes", !late.length, late.join(", "));
       check("Monte Carlo: no half-hour pit stops", !m.all.some(x => /\d{3,}\.\ds in the lane/.test(x.d)));
       const dnf = R.session_result.filter(r => r.dnf).length, ret = m.all.filter(x => x.k === "retire");
       check("Monte Carlo: only real retirements listed", ret.length > 0 && ret.length <= dnf, `${ret.length} listed, ${dnf} official: ${ret.map(x => x.t.slice(0, 3) + " L" + x.lap)}`);
@@ -103,6 +107,113 @@ try {
       check("Yas Marina: no undercut signals in the last laps", lateUnder === 0, String(lateUnder));
       const pack = await p.evaluate(() => { seekReplay(Date.parse("2026-12-06T13:25:00Z")); return analysisPack(); });
       check("Yas Marina: Claude is told laps to go and who owes a stop", /of 58, \d+ to go/.test(pack) && /OWES A STOP/.test(pack));
+    })(),
+    (async () => {                                       // the end of a race, and moving around in it
+      const R = rec(11299), p = await open(11299);
+      const end = await p.evaluate(() => ({ order: computeRows().map(r => r.n), per: computeRows().find(r => tla(r.n) === "PER").pos, note: document.querySelector("#fieldCount").textContent,
+        moment: computeMoments().find(m => m.title === "Official result differs")?.desc }));
+      const official = [...R.session_result].filter(r => r.position).sort((a, b) => a.position - b.position).map(r => r.driver_number);
+      check("result: finishes in the official order", end.order.slice(0, official.length).join() === official.join() && end.per === 15 && /official/.test(end.note), `PER P${end.per}, "${end.note}"`);
+      check("result: says who lost places after the flag", /PER P10 → P15/.test(end.moment || ""), end.moment);
+      const back = await p.evaluate(() => {
+        const per = byTla("PER"), ham = byTla("HAM"), ant = byTla("ANT");
+        S.focus = per; S.h2hA = ham; S.h2hB = ant; S.h2hManual = true;
+        seekReplay(Date.parse("2026-06-07T14:00:00Z"));
+        const first = Math.min(...[...S.laps.values()].map(m => Date.parse(m.get(1)?.date_start)).filter(isFinite));
+        return { kept: S.focus === per && S.h2hA === ham && S.h2hB === ant && S.h2hManual, official: !!S.official, lead: (first - S.replay.t0) / 1000 };
+      });
+      check("replay: scrubbing back keeps the followed driver and head-to-head pair", back.kept);
+      check("replay: the official result isn't given away before the end", !back.official);
+      check("replay: starts a minute before lights out", back.lead >= 59 && back.lead <= 61, `${back.lead}s`);
+      const ring = await p.evaluate(() => {
+        setTab("track"); let clash = 0, n = 0; const texts = new Set();
+        for (let t = Date.parse("2026-06-07T13:20:00Z"); t < Date.parse("2026-06-07T14:20:00Z"); t += 60000) {
+          seekReplay(t); const b = ribbon.labelBoxes || []; n += b.length; b.forEach(x => texts.add(x.text.slice(4)));
+          for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) if (Math.abs(b[i].x - b[j].x) < (b[i].w + b[j].w) / 2 && Math.abs(b[i].y - b[j].y) < 12) clash++;
+        }
+        return { clash, n, texts: [...texts] };
+      });
+      check("ring: labels never overlap, and count the laps down", ring.n > 300 && !ring.clash && ring.texts.includes("+1L") && ring.texts.includes("+2L"), JSON.stringify(ring));
+      const gaps = await p.evaluate(() => [fmtGap("+1 LAP"), fmtGap("+2 LAPS")]);
+      check("gaps: lapped cars read +1L and +2L", gaps.join() === "+1L,+2L", gaps.join());
+      const trend = await p.evaluate(() => { let max = 0; for (let t = Date.parse("2026-06-07T15:16:00Z"); t < Date.parse("2026-06-07T15:26:00Z"); t += 30000) { seekReplay(t); for (const n of S.drivers.keys()) max = Math.max(max, intervalTrend(n)?.laps || 0); } return max; });
+      check("trends: don't reach back across the red flag", trend > 0 && trend <= 9, `longest ${trend} laps`);
+    })(),
+    (async () => {                                       // qualifying: knocked-out cars keep their segment's order
+      const R = rec(11416), p = await open(11416);
+      // a disqualified car has no official place
+      const official = R.session_result.filter(r => r.position).sort((a, b) => a.position - b.position).map(r => r.driver_number);
+      const q = await p.evaluate(() => { const at = t => { seekReplay(t); return { order: computeRows().map(r => r.n), chip: document.querySelector("#chipLap").textContent }; };
+        const end = at(S.replay.t1), own = at(S.replay.t1 - 1); return { end, own, q2: at(Date.parse("2026-11-21T04:41:00Z")), brk: at(Date.parse("2026-11-21T04:26:00Z")) }; });
+      const code = Object.fromEntries(R.drivers.map(d => [d.driver_number, d.name_acronym]));
+      const diff = o => o.filter(n => official.includes(n)).map((n, i) => n === official[i] ? "" : `P${i + 1} ${code[n]} not ${code[official[i]]}`).filter(Boolean).join(", ");
+      check("Las Vegas qualifying: final order is official", !diff(q.end.order), diff(q.end.order));
+      check("Las Vegas qualifying: our own order matches it too", !diff(q.own.order), diff(q.own.order));
+      check("Las Vegas qualifying: segments follow the session clock", /^Q1/.test(q.brk.chip) && /^Q2/.test(q.q2.chip) && /^Q3/.test(q.end.chip), [q.brk.chip, q.q2.chip, q.end.chip].join(" | "));
+    })(),
+    (async () => {                                       // part of a replay fails to load
+      const p = await browser.newPage(); let broken = true;
+      await p.route(/\/v1\/(pit|stints)\?/, r => broken ? r.fulfill({ status: 500, body: "{}" }) : r.continue());
+      await p.goto(`${BASE}/index.html?api=${BASE}/v1&session=11436`);
+      await p.waitForFunction(() => S.replay);
+      const said = await p.textContent("#banner");
+      broken = false; await p.click("#banner [data-act=retry]");
+      await p.waitForFunction(() => S.replay && S.pits.size > 0);
+      check("loading: says what's missing and can try again", /tyres and pit stops/.test(said) && !(await p.isVisible("#banner")), said);
+      // the whole load fails
+      await p.route(/\/v1\/(laps|position)\?/, r => r.fulfill({ status: 500, body: "{}" }));
+      await p.goto(`${BASE}/index.html?api=${BASE}/v1&session=11436`);
+      await p.waitForSelector("#banner:visible"); await p.waitForFunction(() => S.mode === "idle" && /reach/.test(document.querySelector("#banner").textContent));
+      check("loading: a failed load isn't shown as an empty replay", await p.evaluate(() => !S.replay));
+      await p.close();
+    })(),
+    (async () => {                                       // live by polling, the backup to push: Monaco fed as it happened
+      const R = rec(11299), p = await open(11299);
+      let now = 0;
+      const seen = (k, r) => k === "laps" ? Date.parse(r.date_start) <= now : !r.date || Date.parse(r.date) <= now;
+      await p.route("**/v1/**", rt => {
+        const u = new URL(rt.request().url()), k = u.pathname.split("/").pop(), from = [...u.searchParams].find(([x]) => x.endsWith(">"));
+        let rows = (R[k] || []).filter(r => seen(k, r));
+        if (k === "laps") rows = rows.map(r => Date.parse(r.date_start) + r.lap_duration * 1000 > now ? { ...r, lap_duration: null } : r);
+        if (from) rows = rows.filter(r => Date.parse(r[from[0].slice(0, -1)]) >= Date.parse(from[1]));
+        if (k === "laps" && from) most = Math.max(most, rows.length);
+        return rt.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(rows) });
+      });
+      let most = 0;
+      await p.evaluate(() => { const s = S.session; stopEngines(); resetData(); Object.assign(S, { session: s, isRace: true, mode: "live", transport: "poll", freeWait: false }); });
+      for (now = Date.parse("2026-06-07T13:30:00Z"); now < Date.parse("2026-06-07T13:42:00Z"); now += 20000) await p.evaluate(() => pollTick());
+      now -= 20000;
+      const got = await p.evaluate(() => ({ laps: [...S.laps.values()].reduce((a, m) => a + [...m.values()].filter(r => r.lap_duration).length, 0), rc: S.raceControl.length }));
+      const want = R.laps.filter(r => r.lap_duration && Date.parse(r.date_start) + r.lap_duration * 1000 <= now).length;
+      const rcWant = new Set(R.race_control.filter(r => Date.parse(r.date) <= now).map(r => [r.date, r.message, r.driver_number, r.sector].join())).size;
+      check("polling: every lap time arrives", got.laps >= want - 2, `${got.laps} of ${want}`);
+      check("polling: race control isn't repeated", got.rc <= rcWant && got.rc >= rcWant - 3, `${got.rc} of ${rcWant}`);
+      check("polling: only asks for laps still open", most < 120, `${most} rows at most`);
+      await p.close();
+    })(),
+    (async () => {                                       // sign-in, Claude and pit loss
+      const p = await open(11436);
+      const auth = [];
+      await p.route("**/v1/weather**", r => { const h = r.request().headers().authorization; auth.push(h || ""); return r.fulfill({ status: h ? 401 : 200, contentType: "application/json", body: "[]" }); });
+      const tok = await p.evaluate(async () => {
+        of1.signOut(); of1.token = "OLD"; of1.exp = 1; const expired = of1.signedIn(); await of("/weather", { a: 1 });
+        of1.token = "BAD"; of1.exp = 0; await of("/weather", { a: 2 }); const left = of1.token; of1.signOut(); return { expired, left };
+      });
+      check("sign-in: an expired or dead token doesn't block free data", !tok.expired && !tok.left && auth.join() === ",Bearer BAD,", auth.join("|"));
+      const ai = await p.evaluate(async () => {
+        cfg.anthropicKey = "sk-fake"; const realTO = window.setTimeout; let n = 0;
+        window.setTimeout = (f, ...a) => f === raceReport ? void n++ : realTO(f, ...a);
+        const flag = () => { S.chequered = false; S.mode = "live"; applyRaceControl({ flag: "CHEQUERED", message: "CHEQUERED FLAG" }, false); return n; };
+        cfg.autoAI = false; const off = flag(); cfg.autoAI = true; const on = flag(); window.setTimeout = realTO; S.mode = "replay"; cfg.autoAI = false;
+        const realF = window.fetch; let sent;
+        window.fetch = async (u, o) => { sent = JSON.parse(o.body); return new Response('data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"{\\"insights\\":"}}\n\ndata: {"type":"message_delta","delta":{"stop_reason":"schema_enforcement_failed"}}\n\n'); };
+        await askInsights(false); window.fetch = realF; cfg.anthropicKey = "";
+        return { off, on, model: sent.model, fb: sent.fallbacks, toast: document.querySelector("#toast").textContent, busy: S.aiBusy };
+      });
+      check("claude: no paid race report unless auto-ask is on", ai.off === 0 && ai.on === 1, `${ai.off}, then ${ai.on}`);
+      check("claude: Opus 5.6 by default, and a misshapen answer is explained", ai.model === "claude-opus-5-6" && ai.fb === "default" && /wrong shape/.test(ai.toast) && !ai.busy, `${ai.model}: ${ai.toast}`);
+      const loss = await p.evaluate(() => { seekReplay(Date.parse("2026-12-06T13:10:00Z")); const early = pitLoss(); const c = S.session.circuit_short_name; S.session.circuit_short_name = "Lusail"; S.dataVersion++; const qatar = pitLoss(); S.session.circuit_short_name = c; seekReplay(Date.parse("2026-12-06T14:20:00Z")); return { early, qatar, late: pitLoss() }; });
+      check("strategy: pit loss fits the circuit, then the race", loss.early === 22 && loss.qatar === 27 && Math.abs(loss.late - 22) <= 2, JSON.stringify(loss));
     })(),
     (async () => {                                       // a link can't send saved sign-in details elsewhere
       const got = [], other = createServer((q, s) => { got.push(q.method + " " + q.url); s.writeHead(200, { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }); s.end("[]"); });
