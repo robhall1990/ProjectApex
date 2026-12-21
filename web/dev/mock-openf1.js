@@ -188,6 +188,12 @@ function filterRows(rows, params) {
 
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png" };
 
+/* Real sessions saved by record.mjs, by session key: ?session=11299 */
+const REC_DIR = path.join(__dirname, "recordings");
+const RECORDINGS = {};
+for (const f of fs.existsSync(REC_DIR) ? fs.readdirSync(REC_DIR) : [])
+  if (f.endsWith(".json.gz")) RECORDINGS[f.slice(0, -8)] = JSON.parse(require("zlib").gunzipSync(fs.readFileSync(path.join(REC_DIR, f))));
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -231,6 +237,8 @@ const server = http.createServer((req, res) => {
 
   if (url.pathname.startsWith("/v1/")) {
     const resource = url.pathname.slice(4);
+    const rec = RECORDINGS[url.searchParams.get("session_key")];
+    if (rec) { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(filterRows(rec[resource] || [], url.searchParams))); }
     MOCK.v1Log.push(resource + url.search);
     if (MOCK.throttle > 0) { MOCK.throttle--; res.writeHead(429, { "content-type": "application/json" }); return res.end('{"detail":"rate limited"}'); }
     if (MOCK.locked && !req.headers.authorization) { res.writeHead(401, { "content-type": "application/json" }); return res.end('{"detail":"live session: authentication required"}'); }

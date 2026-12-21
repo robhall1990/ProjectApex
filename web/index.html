@@ -587,7 +587,7 @@
           <summary>Live signals <span id="signalsCount"></span></summary>
           <div class="feed" id="feed"></div>
           <div id="feedMore"></div>
-          <div class="empty" id="feedEmpty">Battles, closing gaps and undercut windows appear here as the race runs.</div>
+          <div class="empty" id="feedEmpty">Battles, closing gaps and undercut windows appear here as the race runs. In a replay, press play or scrub into the race.</div>
         </details>
       </div>
       <div class="card" id="momentsCard" data-tabs="race wide" style="display:none">
@@ -783,11 +783,25 @@ const cfg = {
   set pollSec(v)      { localStorage.setItem("apex.pollSec", String(v)); },
   get useMqtt()       { return localStorage.getItem("apex.useMqtt") !== "0"; },   // default on
   set useMqtt(v)      { localStorage.setItem("apex.useMqtt", v ? "1" : "0"); },
-  get mqttUrl()       { return new URLSearchParams(location.search).get("mqtt") || localStorage.getItem("apex.mqttUrl") || DEFAULT_MQTT_URL; },
+  get mqttUrl()       { return trustedOverride("mqtt") || localStorage.getItem("apex.mqttUrl") || DEFAULT_MQTT_URL; },
   set mqttUrl(v)      { (v && v !== DEFAULT_MQTT_URL) ? localStorage.setItem("apex.mqttUrl", v) : localStorage.removeItem("apex.mqttUrl"); },
 };
 const DEFAULT_MQTT_URL = "wss://mqtt.openf1.org:8084/mqtt";   // OpenF1's real-time broker (MQTT over WSS)
-const API_BASE = new URLSearchParams(location.search).get("api") || "https://api.openf1.org/v1";
+/* ?api= and ?mqtt= point the app at another server (the test mock, a local
+   proxy). Saved OpenF1 credentials go to whichever server that is and its data
+   is drawn on the page, so a link must not be able to name just anyone: only
+   OpenF1, this page's own host and this computer count. */
+function trustedOverride(name) {
+  const v = new URLSearchParams(location.search).get(name);
+  if (!v) return null;
+  try {
+    const h = new URL(v).hostname;
+    if (/(^|\.)openf1\.org$/.test(h) || (h && h === location.hostname) || ["localhost", "127.0.0.1", "[::1]"].includes(h)) return v;
+  } catch {}
+  console.warn(`Ignored ?${name}=: not a trusted server`);
+  return null;
+}
+const API_BASE = trustedOverride("api") || "https://api.openf1.org/v1";
 const OF1_TOKEN_URL = new URL(API_BASE, location.href).origin + "/token";
 
 /* OpenF1 credential + bearer-token store. A manually-pasted token has exp=0
@@ -834,6 +848,7 @@ async function of1Bearer() {
 }
 
 /* ============================== state ============================== */
+const newTrack = () => ({ red: false, sc: null, yellow: new Set() });
 const S = {
   mode: "idle",                    // idle | live | replay | demo
   session: null,                   // OpenF1 session row (or demo equivalent)
@@ -852,7 +867,8 @@ const S = {
   raceControl: [],
   radio: [],                       // team radio rows {date, driver_number, recording_url, demo_text?}
   radioSeen: new Set(),            // date|driver keys, dedupes incremental fetches
-  flag: null,                      // 'YELLOW' | 'RED' | 'SC' | 'VSC' | null
+  track: newTrack(),               // what race control has out right now
+  flag: null,                      // the one that matters most: 'RED' | 'SC' | 'VSC' | 'YELLOW' | null
   chequered: false,
   maxLap: 0,
   totalLaps: null,
@@ -880,7 +896,7 @@ function resetData() {
     latestPos: new Map(), posDate: new Map(), posHist: new Map(), laps: new Map(), bestLap: new Map(),
     sessionBest: null, stints: new Map(), pits: new Map(), raceControl: [],
     radio: [], radioSeen: new Set(),
-    flag: null, chequered: false, maxLap: 0, totalLaps: null,
+    track: newTrack(), flag: null, chequered: false, maxLap: 0, totalLaps: null,
     weather: null, firstPos: new Map(), focus: null,
     h2hA: null, h2hB: null, h2hManual: false,
     insights: [], seenInsightKeys: new Map(), cursors: {}, pollCount: 0, backoff: 0, lastDataAt: 0, freeWait: false, polling: false,
@@ -1205,24 +1221,96 @@ function ingest(batch, opts = {}) {
   }
 }
 
+/* What a race control message does to the track, or null. Only the messages
+   that act: stewards' notes also mention the safety car and red flags ("SAFETY
+   CAR INFRINGEMENT"). OpenF1's wording changed for 2026 ("VSC DEPLOYED", and a
+   red flag that arrives as a message with no flag field), so both forms count. */
+function rcKind(r) {
+  const msg = String(r.message || "").trim().toUpperCase();
+  if (/^(VIRTUAL SAFETY CAR|VSC) DEPLOYED/.test(msg)) return "vsc";
+  if (/^(VIRTUAL SAFETY CAR|VSC) END/.test(msg)) return "vsc-end";
+  if (/^SAFETY CAR DEPLOYED/.test(msg)) return "sc";
+  if (/^SAFETY CAR (IN THIS LAP|END)/.test(msg)) return "sc-end";
+  if (r.flag === "RED" || /^RED FLAG( -|$)/.test(msg)) return "red";
+  if (r.flag === "CHEQUERED") return "chequered";
+  if (r.flag === "GREEN" || /^(SESSION|RACE) (STARTED|RESUMED)|^(STANDING|ROLLING) START$/.test(msg)) return "green";
+  if (r.flag === "YELLOW" || r.flag === "DOUBLE YELLOW") return "yellow";
+  if (r.flag === "CLEAR" || /^TRACK CLEAR/.test(msg)) return "clear";
+  return null;
+}
+
+/* Yellows are per marshalling sector and come and go underneath a safety car,
+   so each is tracked on its own and the most serious one is shown. */
 function applyRaceControl(r, silent) {
-  const msg = String(r.message || "");
-  const cat = r.category || "";
-  if (cat === "SafetyCar" || /SAFETY CAR/i.test(msg)) {
-    if (/VIRTUAL/i.test(msg)) S.flag = /END|ENDING/i.test(msg) ? null : "VSC";
-    else S.flag = /IN THIS LAP|ENDING/i.test(msg) ? null : "SC";
-  } else if (r.flag === "RED") S.flag = "RED";
-  else if (r.flag === "YELLOW" || r.flag === "DOUBLE YELLOW") S.flag = "YELLOW";
-  else if (r.flag === "GREEN" || r.flag === "CLEAR") { if (S.flag !== "SC" && S.flag !== "VSC") S.flag = null; }
-  else if (r.flag === "CHEQUERED") {
+  const T = S.track, kind = rcKind(r);
+  if (kind === "vsc") T.sc = "VSC";
+  else if (kind === "sc") T.sc = "SC";
+  else if (kind === "vsc-end" || kind === "sc-end") T.sc = null;
+  else if (kind === "red") { T.red = true; T.sc = null; }
+  else if (kind === "green") { T.red = false; T.yellow.clear(); }
+  else if (kind === "yellow") T.yellow.add(r.sector ?? "track");
+  else if (kind === "clear") { if (r.sector != null) T.yellow.delete(r.sector); else T.yellow.clear(); }
+  else if (kind === "chequered") {
     const first = !S.chequered;
-    S.chequered = true; S.flag = null;
+    S.chequered = true; S.track = newTrack();
     if (first && !silent && S.isRace && (S.mode === "live" || S.mode === "demo") && cfg.anthropicKey) {
       setTimeout(raceReport, 4000);   // let the final laps land before writing the report
     }
   }
-  if (/TRACK CLEAR|GREEN LIGHT/i.test(msg)) S.flag = null;
+  const now = S.track;
+  S.flag = now.red ? "RED" : now.sc || (now.yellow.size ? "YELLOW" : null);
+}
 
+/* ============================== race distance ==============================
+   OpenF1 doesn't publish it. A replay reads it off the finished race; live uses
+   the scheduled distance, keyed by OpenF1's circuit_short_name (from the results
+   of every race since 2023). An unknown circuit just goes without. */
+const RACE_LAPS = {
+  "Austin": 56, "Baku": 51, "Catalunya": 66, "Hungaroring": 70, "Imola": 63, "Interlagos": 71, "Jeddah": 50,
+  "Kuala Lumpur": 55, "Las Vegas": 50, "Lusail": 57, "Madring": 57, "Melbourne": 58, "Mexico City": 71, "Miami": 57,
+  "Monte Carlo": 78, "Montreal": 70, "Monza": 53, "Sakhir": 57, "Shanghai": 56, "Silverstone": 52, "Singapore": 62,
+  "Spa-Francorchamps": 44, "Spielberg": 71, "Suzuka": 53, "Yas Marina Circuit": 58, "Zandvoort": 72,
+};
+const SPRINT_LAPS = {
+  "Austin": 19, "Baku": 17, "Interlagos": 24, "Lusail": 19, "Miami": 19, "Montreal": 23, "Shanghai": 19,
+  "Silverstone": 17, "Singapore": 20, "Spa-Francorchamps": 15, "Spielberg": 24, "Zandvoort": 24,
+};
+const isSprint = () => /sprint/i.test(S.session?.session_name || "");
+const scheduledLaps = () => !S.isRace ? null : (isSprint() ? SPRINT_LAPS : RACE_LAPS)[S.session?.circuit_short_name] ?? null;
+
+/* ============================== who's still running ============================== */
+/* The earliest start of each lap, i.e. when the race reached it. */
+const starts = { ver: -1, first: new Map(), list: [], out: new Map() };
+function raceStarts() {
+  if (starts.ver === S.dataVersion) return starts;
+  const first = new Map();
+  for (const m of S.laps.values()) for (const r of m.values()) {
+    const ts = Date.parse(r.date_start);
+    if (isFinite(ts) && (!first.has(r.lap_number) || ts < first.get(r.lap_number))) first.set(r.lap_number, ts);
+  }
+  return Object.assign(starts, { ver: S.dataVersion, first, list: [...first.entries()].sort((a, b) => a[0] - b[0]), out: new Map() });
+}
+/* A car's newest lap start. A lap 1 "starting" after the race reached lap 2 is
+   a bad row: OpenF1 stamps one at the restart for a car that crashed out. */
+function lastStart(n) {
+  const lap2 = raceStarts().first.get(2) ?? Infinity;
+  let best = null;
+  for (const r of S.laps.get(n)?.values() || []) {
+    const ts = Date.parse(r.date_start);
+    if (isFinite(ts) && !(r.lap_number === 1 && ts > lap2) && (!best || ts > best.t)) best = { t: ts, lap: r.lap_number };
+  }
+  return best;
+}
+/* Out = the race has begun three more laps since this car last crossed the line.
+   Counting laps down instead would retire every backmarker, and time alone
+   would retire the whole field under a red flag. */
+function isOut(n) {
+  const R = raceStarts();
+  if (!R.out.has(n)) {
+    const t = lastStart(n)?.t ?? -Infinity;
+    R.out.set(n, S.isRace && R.list.filter(([, ts]) => ts > t).length >= (t === -Infinity ? 4 : 3));
+  }
+  return R.out.get(n);
 }
 
 /* ============================== derived rows ============================== */
@@ -1339,7 +1427,7 @@ function computeRows() {
       const last = lastLapOf(n);
       const first = S.firstPos.get(n);
       // stopped lapping while the race went on: retired, whatever its last gap said
-      const lastN = S.maxLapOf(n), out = S.maxLap >= 5 && lastN > 0 && lastN <= S.maxLap - 3;
+      const out = isOut(n);
       rows.push({
         n, pos: rank, out, gap: out ? "OUT" : rank === 1 ? "LEADER" : (iv ? iv.gap_to_leader : null),
         interval: out ? "" : rank === 1 ? "" : (iv ? iv.interval : null),
@@ -1417,7 +1505,7 @@ function syncRows(tbody, items, { slide = false } = {}) {
   for (const tr of existing.values()) tr.remove();
   if (slide && before.size && !reduceMotion.matches && tbody.offsetParent) slideRows(tbody, items, before);
 }
-// The one piece of motion in the app: when the order changes, the cars that
+// When the order changes, the cars that
 // moved glide from their old row to their new one, so you see who passed whom.
 // A big reshuffle (a scrub, a reload) just snaps.
 function slideRows(tbody, items, before) {
@@ -1750,7 +1838,7 @@ function renderTrace() {
       lastPt = { x, y };
     }
     ctx.stroke(); ctx.setLineDash([]);
-    const retired = s.pts[s.pts.length - 1].lap < data.lapMax - 2;
+    const retired = isOut(s.n);
     if (lastPt) labels.push({ y: lastPt.y, text: tla(s.n), col: driverColour(d), dim: (S.focus != null && !focused) || retired });
   }
   ctx.globalAlpha = 1;
@@ -2180,7 +2268,7 @@ for (const id of ["h2hA", "h2hB"]) $("#" + id).addEventListener("change", () => 
 
 /* ============================== insights ============================== */
 function addInsight({ icon, title, desc, prio = 1, key, cooldown = 60 }) {
-  const now = Date.now();
+  const now = S.mode === "replay" ? S.clock.dataT : Date.now();   // a replay's cooldowns run on race time
   if (key) {
     const until = S.seenInsightKeys.get(key);
     if (until && until > now) return;
@@ -2333,9 +2421,21 @@ function pitWindow(n) {
     const scale = Math.sqrt((NOMINAL_DEG[st.compound] || 0.05) / deg);
     eff = Math.round(life * Math.min(1.35, Math.max(0.6, scale)));
   }
-  const open = S.maxLap + Math.max(0, Math.round(eff * 0.75) - t.age);
-  const close = S.maxLap + Math.max(0, eff - t.age);
-  return { open, close, eff, deg, overdue: t.age > eff, inWindow: t.age >= eff * 0.75 };
+  let open = S.maxLap + Math.max(0, Math.round(eff * 0.75) - t.age);
+  let close = S.maxLap + Math.max(0, eff - t.age);
+  let toFlag = false;
+  if (S.totalLaps) {
+    // tyres that last the distance need no stop, unless the rules still ask for one
+    if (close >= S.totalLaps && !needsCompound(n)) toFlag = true;
+    close = Math.max(S.maxLap, Math.min(close, S.totalLaps - 1)); open = Math.min(open, close);
+  }
+  return { open, close, eff, deg, toFlag, overdue: !toFlag && t.age > eff, inWindow: !toFlag && t.age >= eff * 0.75 };
+}
+/* A dry Grand Prix requires two different compounds; a sprint doesn't. */
+function needsCompound(n) {
+  if (isSprint()) return false;
+  const comps = new Set((S.stints.get(n) || []).map(s => s.compound).filter(c => c && c !== "UNKNOWN"));
+  return comps.size === 1 && !comps.has("INTERMEDIATE") && !comps.has("WET");
 }
 
 /* Undercut read: how many extra laps the car ahead must stay out for the car
@@ -2346,7 +2446,9 @@ function undercutRead(aheadN, gap) {
   if (tA.age == null || tA.age < 6) return null;                 // nothing to exploit on fresh rubber
   const degA = degradation(aheadN) ?? (NOMINAL_DEG[tA.compound] || 0.05);
   const freshAdv = Math.max(0.5, 0.7 + Math.max(0, degA) * tA.age * 0.5);
-  return { laps: Math.ceil(gap / freshAdv), freshAdv };
+  const laps = Math.ceil(gap / freshAdv);
+  if (S.totalLaps && S.totalLaps - S.maxLap < laps + 3) return null;   // too late in the race to stop and make it pay
+  return { laps, freshAdv };
 }
 
 function renderStrategy(rows) {
@@ -2361,13 +2463,14 @@ function renderStrategy(rows) {
     const w = pitWindow(r.n);
     const deg = w?.deg;
     const winTxt = !w ? "—"
+      : w.toFlag ? '<span style="color:var(--muted)">To the flag</span>'
       : w.overdue ? `<span class="win-over">overdue</span>`
       : w.inWindow ? `<span class="win-now">open now</span>${S.totalLaps && w.close <= S.totalLaps ? ` <span style="color:var(--muted)">→ L${w.close}</span>` : ""}`
       : `L${w.open}–L${w.close}`;
     const u = i > 0 ? undercutRead(top[i - 1].n, r.interval) : null;
     const undTxt = !u ? "—"
-      : u.laps <= 2 ? `<span class="und-on">Jumps ${tla(top[i - 1].n)} in ${u.laps} lap${u.laps > 1 ? "s" : ""}</span>`
-      : u.laps <= 4 ? `<span class="und-near">${u.laps} laps to jump ${tla(top[i - 1].n)}</span>`
+      : u.laps <= 2 ? `<span class="und-on">Jumps ${esc(tla(top[i - 1].n))} in ${u.laps} lap${u.laps > 1 ? "s" : ""}</span>`
+      : u.laps <= 4 ? `<span class="und-near">${u.laps} laps to jump ${esc(tla(top[i - 1].n))}</span>`
       : `<span style="color:var(--muted)">Weak, ${u.laps} laps</span>`;
     return { key: String(r.n), n: r.n, cls: S.focus === r.n ? "sel" : "", html: `
       <td class="drv"><span class="tla"><span class="teambar" style="background:${driverColour(d)}"></span>${esc(tla(r.n))}</span></td>
@@ -2523,7 +2626,7 @@ function pitWallChart(subject, col) {
     g += `<line x1="${padL}" x2="${W - padR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(255,255,255,0.07)"/>
       <text x="${padL - 6}" y="${Y(v) + 3.5}" fill="#8d9298" font-size="12" text-anchor="end">${v}s</text>`;
   }
-  g += `<text x="${W - padR - 4}" y="${Y(0) - 4}" fill="#8d9298" font-size="12" text-anchor="end">Overtake Mode range</text>`;
+  g += `<text x="${W - padR - 4}" y="${Y(0) - 4}" fill="#8d9298" font-size="12" text-anchor="end">${boostName()} range</text>`;
   g += `<text x="${padL}" y="${H - 4}" fill="#8d9298" font-size="12">L${lo}</text><text x="${W - padR}" y="${H - 4}" fill="#8d9298" font-size="12" text-anchor="end">L${hi}</text>`;
   const line = pts.map(p => `${X(p.lap).toFixed(1)},${Y(p.v).toFixed(1)}`).join(" ");
   const last = pts[pts.length - 1];
@@ -2585,7 +2688,7 @@ function renderPitWall(rows) {
   const lapsLeft = S.totalLaps ? S.totalLaps - S.maxLap : Infinity;
   if (ahead) {
     const gap = typeof me.interval === "number" ? me.interval : null;
-    if (gap != null && gap < 1) { catchV = "Now"; catchS = "in Overtake Mode range"; }
+    if (gap != null && gap < 1) { catchV = "Now"; catchS = `in ${boostName()} range`; }
     else if (gap != null && dPace != null && dPace < -0.02) {
       const laps = Math.ceil((gap - 1) / -dPace);
       if (laps <= lapsLeft) { catchV = `L${S.maxLap + laps}`; catchS = "in range at this rate"; }
@@ -2621,7 +2724,7 @@ function renderPitWall(rows) {
   const notes = [];
   if (t.age != null) notes.push(`${t.compound ? t.compound.charAt(0) + t.compound.slice(1).toLowerCase() + "s" : "Tyres"} ${t.age} laps old`);
   if (deg != null) notes.push(`${deg >= 0 ? "losing" : "gaining"} ${Math.abs(deg).toFixed(2)} s a lap`);
-  if (w) notes.push(w.overdue ? "past the pit window" : w.inWindow ? "pit window open" : `window L${w.open}–L${w.close}`);
+  if (w) notes.push(w.toFlag ? "should reach the flag" : w.overdue ? "past the pit window" : w.inWindow ? "pit window open" : `window L${w.open}–L${w.close}`);
   notes.push(`assumes a ${PIT_LOSS} s stop`);
   const move = !rj ? `<span>No reliable gap to place ${esc(tla(me.n))} after a stop.</span>`
     : `<span class="pw-pos">P${me.pos}</span>
@@ -2711,13 +2814,8 @@ function computeMoments() {
   if (!S.isRace) { moments.list = out; return out; }
 
   // earliest start of every lap, for lap labels
-  const first = new Map();
-  for (const m of S.laps.values()) for (const r of m.values()) {
-    const ts = Date.parse(r.date_start);
-    if (isFinite(ts) && (!first.has(r.lap_number) || ts < first.get(r.lap_number))) first.set(r.lap_number, ts);
-  }
-  const starts = [...first.entries()].sort((a, b) => a[0] - b[0]);
-  const lapOf = t => raceLapAt(t, starts);
+  const { first, list } = raceStarts();
+  const lapOf = t => raceLapAt(t, list);
   const leadLapMs = (() => {
     const leader = [...S.latestPos.entries()].find(([, p]) => p === 1)?.[0];
     return ((leader != null && refLapSec(leader)) || 90) * 1000;
@@ -2789,7 +2887,7 @@ function computeMoments() {
     const dur = num(p.pit_duration);
     add({ t: p.t, lap: p.lap_number ?? lapOf(p.t), kind: "pit", major: before === 1, n: p.n,
       title: `${tla(p.n)} pits` + (before ? ` from P${before}` : ""),
-      desc: [tyres, dur ? `${dur.toFixed(1)}s in the lane` : "", settled ? `rejoins P${settled}` : ""].filter(Boolean).join(", ") || "Pit stop." });
+      desc: [tyres, dur && dur < 120 ? `${dur.toFixed(1)}s in the lane` : dur ? "during the stoppage" : "", settled ? `rejoins P${settled}` : ""].filter(Boolean).join(", ") || "Pit stop." });
 
     // the car directly ahead or behind, if it pitted within six laps after
     if (before == null) continue;
@@ -2823,21 +2921,20 @@ function computeMoments() {
   }
 
   // race control: safety cars, red flags, penalties
+  let stopped = false;
   for (const r of S.raceControl) {
     const t = Date.parse(r.date);
     if (!isFinite(t)) continue;
-    const msg = String(r.message || ""), lap = r.lap_number ?? lapOf(t);
-    const sc = r.category === "SafetyCar" || /SAFETY CAR/i.test(msg);
-    if (sc) {
-      const vsc = /VIRTUAL/i.test(msg), ending = /ENDING|IN THIS LAP|END/i.test(msg);
-      const title = `${vsc ? "Virtual safety car" : "Safety car"}${ending ? " ends" : ""}`;
+    const msg = String(r.message || ""), lap = r.lap_number ?? lapOf(t), rk = rcKind(r);
+    if (rk === "sc" || rk === "vsc" || rk === "sc-end" || rk === "vsc-end") {
+      const ending = rk.endsWith("-end");
       // the trigger, if race control named a stopped car shortly before
       const cause = !ending && S.raceControl.find(q => /STOPPED|CRASH|ACCIDENT|DEBRIS/i.test(q.message || "") && Date.parse(q.date) <= t && t - Date.parse(q.date) < 120000);
-      const plain = sentenceCase(msg);
-      add({ t, lap, kind: "flag", major: true, title,
-        desc: cause ? sentenceCase(cause.message) + "." : plain.toLowerCase().replace(/\W/g, "") === title.toLowerCase().replace(/\W/g, "") || /deployed|in this lap|ending/i.test(plain) ? (ending ? "Racing resumes." : "Field neutralised.") : plain });
-    } else if (r.flag === "RED") add({ t, lap, kind: "flag", major: true, title: "Red flag", desc: sentenceCase(msg).slice(0, 140) });
-    else if (/PENALTY/i.test(msg) && !/NO FURTHER|NOT|UNDER INVESTIGATION/i.test(msg)) {
+      add({ t, lap, kind: "flag", major: true, title: `${rk.startsWith("vsc") ? "Virtual safety car" : "Safety car"}${ending ? " ends" : ""}`,
+        desc: cause ? sentenceCase(cause.message) + "." : ending ? "Racing resumes." : "Field neutralised." });
+    } else if (rk === "red") { if (!stopped) { stopped = true; add({ t, lap, kind: "flag", major: true, title: "Red flag", desc: "Race stopped." }); } }
+    else if (rk === "green") { if (stopped) { stopped = false; add({ t, lap, kind: "flag", major: true, title: "Race restarts", desc: "Back under way after the red flag." }); } }
+    else if (/PENALTY/i.test(msg) && !/NO FURTHER|NOT|UNDER INVESTIGATION|PENALTY SERVED/i.test(msg)) {
       const m = msg.match(/(\d+) SECOND (?:TIME |STOP\/GO |)PENALTY FOR CAR (\d+)(?: \((\w+)\))?\s*-?\s*(.*)/i);
       const who = m ? +m[2] : r.driver_number ?? null;
       add({ t, lap, kind: "penalty", major: true, n: who,
@@ -2847,16 +2944,15 @@ function computeMoments() {
   }
 
   // cars that stopped running while the race went on
-  if (S.maxLap >= 5) for (const [n, m] of S.laps) {
-    const last = S.maxLapOf(n);
-    if (last > 0 && last <= S.maxLap - 3) {
-      const ends = lapEnds(n);
-      // race control usually says where it stopped
-      const rc = S.raceControl.find(r => r.driver_number === n && /STOPPED|RETIRED|STOPPING/i.test(r.message || ""));
-      const t = rc ? Date.parse(rc.date) : ends.get(last) ?? Date.parse(m.get(last)?.date_start);
-      if (isFinite(t)) add({ t, lap: rc?.lap_number ?? last, kind: "retire", major: true, n,
-        title: `${tla(n)} out of the race`, desc: rc ? `${sentenceCase(rc.message.replace(/^CAR \d+ \(\w+\)\s*/i, ""))} — last full lap ${last}.` : `No laps since lap ${last}.` });
-    }
+  for (const n of S.drivers.keys()) {
+    if (!isOut(n)) continue;
+    const at = lastStart(n), last = at?.lap ?? 0;
+    // race control usually says where it stopped
+    const rc = S.raceControl.filter(r => r.driver_number === n && /STOPPED|RETIRED|STOPPING/i.test(r.message || "")).pop();
+    const t = rc ? Date.parse(rc.date) : at ? lapEnds(n).get(last) ?? at.t : Date.parse(S.latestInterval.get(n)?.date);
+    if (isFinite(t)) add({ t, lap: rc?.lap_number ?? (last || lapOf(t)), kind: "retire", major: true, n,
+      title: `${tla(n)} out of the race`, desc: rc ? `${sentenceCase(rc.message.replace(/^CAR \d+ \(\w+\)\s*/i, ""))} — last full lap ${last}.`
+        : last ? `No laps since lap ${last}.` : "Stopped on the opening lap." });
   }
 
   // fastest lap so far
@@ -2931,10 +3027,13 @@ $("#momentFilter").addEventListener("click", e => {
 });
 for (const x of $("#momentFilter").querySelectorAll("button")) x.setAttribute("aria-pressed", String(x.dataset.v === moments.filter));
 
+const boostName = () => (S.session?.year || 2026) < 2026 ? "DRS" : "Overtake Mode";
+
 /* Trend detectors — run periodically over interval history. */
 function runDetectors() {
-  if (!S.isRace || S.chequered || S.maxLap < 2) return;
-  const rows = computeRows().filter(r => r.pos < 99);
+  // behind a safety car everyone is a second apart and slow: none of it means anything
+  if (!S.isRace || S.chequered || S.maxLap < 2 || (S.flag && S.flag !== "YELLOW")) return;
+  const rows = computeRows().filter(r => r.pos < 99 && !r.out);
   for (let i = 1; i < rows.length; i++) {
     const behind = rows[i], ahead = rows[i - 1];
     const h = (S.intervalHist.get(behind.n) || []).filter(x => x.interval != null);
@@ -2945,7 +3044,7 @@ function runDetectors() {
     if (cur < 1.1 && h.slice(-3).every(x => x.interval < 1.4)) {
       addInsight({ icon: "battle", prio: 2, key: `battle-${ahead.n}-${behind.n}`, cooldown: 180,
         title: `Battle for P${ahead.pos}`,
-        desc: `${tla(behind.n)} is ${cur.toFixed(1)}s behind ${tla(ahead.n)} — inside a second, so Overtake Mode is live.` });
+        desc: `${tla(behind.n)} is ${cur.toFixed(1)}s behind ${tla(ahead.n)} — inside a second, so ${boostName()} is ${boostName() === "DRS" ? "available" : "live"}.` });
       continue;
     }
     // closing: compare against the gap ~3 laps ago
@@ -2974,6 +3073,12 @@ function runDetectors() {
     }
   }
 
+  const fieldMed = new Map();
+  for (const m of S.laps.values()) for (const r of m.values()) if (num(r.lap_duration)) (fieldMed.get(r.lap_number) || fieldMed.set(r.lap_number, []).get(r.lap_number)).push(r.lap_duration);
+  for (const [l, ds] of fieldMed) fieldMed.set(l, median(ds));
+  const usual = median([...fieldMed.values()]);
+  const slowField = lap => [lap, lap - 1, lap - 2].some(l => fieldMed.get(l) > usual * 1.03);
+
   // tyre cliff: last two laps well off own stint pace on old rubber
   for (const [n, m] of S.laps) {
     const t = tyreInfo(n);
@@ -2984,6 +3089,7 @@ function runDetectors() {
     if (stintLaps.length < 6) continue;
     const bestStint = Math.min(...stintLaps);
     const lastTwo = stintLaps.slice(-2);
+    if (slowField(S.maxLapOf(n))) continue;                  // everyone's slow: a safety car or rain, not this car's tyres
     if (lastTwo.every(v => v > bestStint + 1.6)) {
       addInsight({ icon: "cliff", prio: 2, key: `cliff-${n}-${st.stint_number}`, cooldown: 600,
         title: `${tla(n)} tyres going off`,
@@ -3025,10 +3131,7 @@ const median = a => { const s = a.filter(x => x != null).sort((x, y) => x - y); 
 /* Does this car still owe a stop? Dry races need two compounds; beyond that, a
    car whose tyres won't reach the flag at their projected life owes one too. */
 function stopOwed(n, lapsLeft) {
-  const st = S.stints.get(n) || [];
-  const comps = new Set(st.map(s => s.compound).filter(c => c && c !== "UNKNOWN"));
-  const wet = [...comps].some(c => c === "INTERMEDIATE" || c === "WET");
-  if (!wet && comps.size === 1 && lapsLeft > 0) return "must use a second compound";
+  if (lapsLeft > 0 && needsCompound(n)) return "must use a second compound";
   const w = pitWindow(n), t = tyreInfo(n);
   if (w && t.age != null && lapsLeft > (w.eff - t.age) + 2) return `tyres ~${Math.max(0, w.eff - t.age)} laps from the end of their life, ${lapsLeft} to go`;
   return null;
@@ -3133,7 +3236,7 @@ function buildBrief() {
       if (r.pos >= 99) return;
       const w = pitWindow(r.n);
       if (!w) return;
-      let line = `- ${tla(r.n)}: deg ${w.deg != null ? (w.deg >= 0 ? "+" : "") + w.deg.toFixed(2) + "s/lap" : "n/a"}, window ${w.overdue ? "OVERDUE" : w.inWindow ? `open now (to L${w.close})` : `L${w.open}–L${w.close}`}`;
+      let line = `- ${tla(r.n)}: deg ${w.deg != null ? (w.deg >= 0 ? "+" : "") + w.deg.toFixed(2) + "s/lap" : "n/a"}, window ${w.toFlag ? "none, tyres reach the flag" : w.overdue ? "OVERDUE" : w.inWindow ? `open now (to L${w.close})` : `L${w.open}–L${w.close}`}`;
       const u = i > 0 ? undercutRead(rows[i - 1].n, r.interval) : null;
       if (u && u.laps <= 4) line += `; undercut on ${tla(rows[i - 1].n)} viable in ~${u.laps} laps`;
       strat.push(line);
@@ -3588,6 +3691,7 @@ async function loadSession(sessionKey) {
   const sel = $("#selSession");
   if (sel.value !== String(ses.session_key) && [...sel.options].some(o => o.value === String(ses.session_key))) sel.value = String(ses.session_key);
   S.isRace = isRaceSession(ses);
+  S.totalLaps = scheduledLaps();
   try {
     const drivers = await of("/drivers", { session_key: sessionKey });
     if (ep !== S.epoch) return;
@@ -3743,6 +3847,7 @@ async function connectPush(ep) {
         if (s && (s.session_name || s.session_key)) {
           S.session = Object.assign(S.session || {}, s);
           S.isRace = isRaceSession(s);
+          S.totalLaps = scheduledLaps();
           renderHeader();
         }
         return;
@@ -3955,9 +4060,14 @@ async function startReplay(sessionKey, ep) {
   // (the lap counter moves on) and the full row, with its times, when it ends.
   // date_start is the lap's *start*, so scheduling the full row there would
   // show every lap time a lap before it was set.
+  // the distance: the last lap anyone completed (OpenF1 can open one more after the flag)
+  const total = S.isRace ? data.laps.reduce((m, r) => num(r.lap_duration) && r.lap_number > m ? r.lap_number : m, 0) || scheduledLaps() : null;
+  const lapStart = new Map();                                  // "driver|lap" -> when it began
   for (const r of data.laps) {
+    if (total && r.lap_number > total) continue;
     const start = Date.parse(r.date_start), d = num(r.lap_duration);
     if (!isFinite(start)) continue;
+    lapStart.set(r.driver_number + "|" + r.lap_number, start);
     log.push({ t: start, type: "laps", r: { driver_number: r.driver_number, lap_number: r.lap_number, date_start: r.date_start, is_pit_out_lap: r.is_pit_out_lap } });
     if (d) log.push({ t: start + d * 1000, type: "laps", r });
   }
@@ -3965,12 +4075,22 @@ async function startReplay(sessionKey, ep) {
   push(data.race_control, "race_control", "date");
   push(data.weather, "weather", "date");
   push(data.team_radio, "team_radio", "date");
+  // Stints carry laps, not times. Each is played in as its first lap begins, so the
+  // tower shows the tyres a car was on then, not the set it finished on.
+  const t0 = log.reduce((m, e) => Math.min(m, e.t), Infinity);
+  for (const r of data.stints) {
+    let t = t0;
+    if ((r.stint_number || 1) > 1) {
+      // no row for that very lap: the next one we have (a stint never raced stays out)
+      t = NaN;
+      for (let l = r.lap_start; l <= Math.max(r.lap_start, r.lap_end || 0) + 1 && !isFinite(t); l++) t = lapStart.get(r.driver_number + "|" + l) ?? NaN;
+    }
+    if (isFinite(t)) log.push({ t, type: "stints", r });
+  }
   log.sort((a, b) => a.t - b.t);
   if (!log.length) { banner("No timing data available for this session yet — OpenF1 usually publishes shortly after the chequered flag."); return; }
-  // stints have no timestamps — apply lazily by lap
-  ingest({ stints: data.stints }, { silent: true });
-
-  S.replay = { log, ptr: 0, t0: log[0].t, t1: log[log.length - 1].t, t: log[log.length - 1].t, playing: false, timer: null };
+  S.totalLaps = total;
+  S.replay = { log, ptr: 0, t0: log[0].t, t1: log[log.length - 1].t, t: log[log.length - 1].t, playing: false, timer: null, total };
   $("#replaybar").style.display = "flex";
   seekReplay(S.replay.t1);
   S.replay.timer = setInterval(replayTick, 400);
@@ -3981,16 +4101,17 @@ function seekReplay(t) {
   if (!R) return;
   if (t < (R.tCur ?? -Infinity)) {          // scrubbed backwards: rebuild
     const drivers = [...S.drivers.values()];
-    const stints = [...S.stints.values()].flat();
     resetData();
-    ingest({ drivers, stints }, { silent: true });
-    R.ptr = 0;
+    S.totalLaps = R.total;
+    ingest({ drivers }, { silent: true });
+    R.ptr = 0; R.sigT = null;
   }
-  const batch = { intervals: [], position: [], laps: [], pit: [], race_control: [], weather: [], team_radio: [] };
+  const batch = { intervals: [], position: [], laps: [], stints: [], pit: [], race_control: [], weather: [], team_radio: [] };
   while (R.ptr < R.log.length && R.log[R.ptr].t <= t) { const e = R.log[R.ptr++]; batch[e.type].push(e.r); }
   const backfill = (t - R.t0) < 1000 || batch.position.length + batch.laps.length > 400;
   ingest(batch, { silent: backfill });
   R.tCur = t; R.t = t; R.tickWall = performance.now();
+  if (R.sigT == null || Math.abs(t - R.sigT) >= 10000) { R.sigT = t; runDetectors(); }   // every 10s of race time
   $("#scrub").value = Math.round(1000 * (t - R.t0) / Math.max(1, R.t1 - R.t0));
   $("#replayTime").textContent = fmtClock(t - R.t0) + " / " + fmtClock(R.t1 - R.t0);
   render();
@@ -4160,8 +4281,8 @@ function startDemo() {
     if (lead >= 15) once("sc-in", () => rc("SAFETY CAR IN THIS LAP", { category: "SafetyCar" }));
     if (lead >= 16) once("sc-off", () => { race.sc = false; rc("TRACK CLEAR", { category: "Flag", flag: "GREEN" }); });
     if (lead >= 18) once("pen", () => rc("FIA STEWARDS: 5 SECOND TIME PENALTY FOR CAR 63 (RUS) - LEAVING THE TRACK AND GAINING AN ADVANTAGE", { driver_number: 63 }));
-    if (lead >= 23) once("vsc", () => { race.vsc = true; rc("VIRTUAL SAFETY CAR DEPLOYED", { category: "SafetyCar" }); });
-    if (lead >= 24) once("vsc-end", () => { race.vsc = false; rc("VIRTUAL SAFETY CAR ENDING", { category: "SafetyCar" }); });
+    if (lead >= 23) once("vsc", () => { race.vsc = true; rc("VSC DEPLOYED", { category: "SafetyCar" }); });
+    if (lead >= 24) once("vsc-end", () => { race.vsc = false; rc("VSC ENDING", { category: "SafetyCar" }); });
     for (let l = 4; l <= lead; l += 4) once("wx" + l, () =>
       batch.weather.push({ date: iso(), air_temperature: +(24 - l * 0.06).toFixed(1), track_temperature: +(41 - l * 0.2).toFixed(1), rainfall: 0, wind_speed: 2.4 }));
 

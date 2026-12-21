@@ -249,7 +249,8 @@ try {
   await page.evaluate(() => { S.focus = null; render(); });
   check("strategy: one row per driver", await page.locator("#strat tbody tr").count() === 6);
   const stratRow = await page.locator("#strat tbody tr").first().innerText();
-  check("strategy: pit window projected", /L\d+–L\d+|open now|overdue/.test(stratRow), stratRow.replace(/\s+/g, " "));
+  // 12 laps in all, so fresh mediums run to the end; verify-real.mjs checks a real window
+  check("strategy: tyres that last the race run to the flag", /To the flag/.test(stratRow), stratRow.replace(/\s+/g, " "));
   await page.screenshot({ path: `${SHOT}/replay.png`, fullPage: true });
 
   /* trace tooltip */
