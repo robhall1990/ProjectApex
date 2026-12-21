@@ -27,6 +27,9 @@ jobs:
           npm install --no-save playwright
           npx playwright install --with-deps chromium
 
+      - name: Check against recordings of real races
+        run: node web/dev/verify-real.mjs
+
       - name: Run end-to-end verification
         run: SHOT_DIR="$RUNNER_TEMP/shots" node web/dev/verify.mjs
 

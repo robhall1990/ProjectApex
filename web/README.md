@@ -52,7 +52,7 @@ colour only ever means something about the race. That covers team colours, tyre
 compounds, purple and green lap times, flags, and red for LIVE. Type is one family:
 Barlow Condensed for data and headings, Barlow for reading. Cars within a second of the
 car ahead are chained in the tower's gutter. When positions change, the cars that moved
-slide to their new rows (the only animation in the app; off with reduced motion). The
+slide to their new rows (off with reduced motion). The
 race trace treats safety-car and VSC laps as neutral, shaded in faint yellow, so the lines
 show the pack closing up rather than a 40-second cliff.
 
@@ -67,7 +67,7 @@ show the pack closing up rather than a 40-second cliff.
 | **Qualifying mode** | Q1/Q2/Q3 detection, per-segment ordering, the drop zone highlighted with each driver's gap to the cutoff. |
 | **Head to head** | Pick any two drivers (auto-follows your focused driver): gap-over-time chart, tyre/pit comparison, last-five-laps delta table. |
 | **Key moments** | The race so far, newest first: the start, passes and lead changes on track (not places swapped through the stops), pit stops with tyres and where the car rejoined, undercuts and overcuts as they settle, safety cars, red flags, penalties, retirements, fastest lap and the finish. *Key* shows the headlines, *All* the lot. Built from the data, so it's right wherever you scrub; in a replay, click one to jump there. |
-| **Live signals** | Rule-based, under Claude insights: battles, drivers closing in, tyre-offset threats, tyre cliffs, undercut windows. Each has a ✦ *explain this* button. |
+| **Live signals** | Rule-based, under Claude insights: battles, drivers closing in, tyre-offset threats, tyre cliffs, undercut windows. They appear in replays too, as the race reaches them, and stay quiet behind a safety car. Each has a ✦ *explain this* button. |
 | **Team radio** | Every radio clip OpenF1 publishes, playable in place and tagged with driver + lap — hear the calls the broadcast never plays. Click a driver on the timing board to spotlight their messages. |
 | **✦ Claude insights** | Conclusions, not commentary. Claude gets the timing snapshot plus numbers the app works out — clean pace with pit and safety-car laps stripped, closing rates and the lap a car reaches Overtake range, degradation and whether the tyres reach the flag, where each car rejoins if it pits now, who still owes a stop, and the net order once those stops are paid. It returns at most three insights, each a claim with its evidence and why it matters, with a confidence level — or nothing, if nothing clears the bar. When an insight implies something checkable ("NOR ahead of VER at the end of lap 23", "HAM pits by lap 20"), Claude makes a prediction; the app scores it from the timing data and keeps a running record. With auto-ask on, Claude weighs in when something changes the race (a flag, a lead change, a retirement, a stop near the front) and every six laps otherwise. At the flag it writes a race report on *why* it went the way it did. Needs your own Anthropic API key (Settings ⚙︎). |
 | **Race trace** | Every driver's gap to the leader's average pace, lap by lap — the chart that shows the *whole* race shape. Built from line-crossing times, so it starts from whichever lap you joined on and copes with OpenF1's missing lap-1 times. Hover for per-lap gaps. |
@@ -153,17 +153,29 @@ node web/dev/mock-openf1.js 8123
 # open http://localhost:8123/index.html?api=http://localhost:8123/v1
 ```
 
-The `?api=<base>` query param points the app at any OpenF1-shaped endpoint.
+The `?api=<base>` query param points the app at any OpenF1-shaped endpoint on your own
+machine, on the site serving the page, or at openf1.org. Any other host is ignored (as it
+is for `?mqtt=`), because the app sends your saved OpenF1 sign-in to that address.
 
 `dev/verify.mjs` is the end-to-end test suite: it spawns the mock server and drives
 the app in headless Chromium, asserting the replay, team-radio, demo, settings and
 mobile-layout paths. CI (`.github/workflows/web-tests.yml`) runs it on every PR
-touching `web/`. To run locally:
+touching `web/`.
+
+`dev/verify-real.mjs` replays recordings of two real 2026 races (Monaco, with a safety car
+and a red flag; Abu Dhabi, with virtual safety cars) and compares what the app shows, lap
+by lap, with the raw data: tyres, retirements, flags, race distance, pit windows, signals
+and key moments. The recordings in `dev/recordings/` are OpenF1 data
+([CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)), trimmed to the
+columns the app reads; `node web/dev/record.mjs <session_key>` saves another.
+
+To run both locally:
 
 ```bash
 npm install --no-save playwright
 npx playwright install chromium     # once
-node web/dev/verify.mjs
+node web/dev/verify-real.mjs         # ~10 s
+node web/dev/verify.mjs              # ~3 min
 ```
 
 ## Deploying to GitHub Pages
